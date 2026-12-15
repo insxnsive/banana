@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "failures": [
+    "[4 Home 1366x768] empty history says Start here and advancing says In rotation",
+    "[4 Home 1366x768] Golden Hour has a separate round Play button at least 44x44px",
+    "[4 Home 1366x768] nonempty Golden Hour Play supports Cancel and Start instead",
+    "[4 Home 1366x768] empty Golden Hour Play starts without a queue prompt",
+    "[5 Demo disclosure 1366x768] computed button name speaks all three facts and its action",
+    "[4 Home 390x844] empty history says Start here and advancing says In rotation",
+    "[4 Home 390x844] Golden Hour has a separate round Play button at least 44x44px",
+    "[4 Home 390x844] nonempty Golden Hour Play supports Cancel and Start instead",
+    "[4 Home 390x844] empty Golden Hour Play starts without a queue prompt",
+    "[5 Demo disclosure 390x844] computed button name speaks all three facts and its action",
+    "[6 Feedback + markup 1366x768] removal Undo names Harbor (Live) in full",
+    "[6 Feedback + markup 1366x768] move Undo names Blue Hour",
+    "[6 Feedback + markup 1366x768] jump Undo names Northbound",
+    "[6 Feedback + markup 1366x768] playlist addition Undo names Night Drive",
+    "[6 Feedback + markup 1366x768] playlist start Undo names Night Drive",
+    "[6 Feedback + markup 1366x768] transport, reorder and Queue icons share accessible hover and keyboard hints",
+    "[6 Feedback + markup 1366x768] a nonempty Content-Security-Policy meta is in head",
+    "[6 Feedback + markup 1366x768] hostile title is literal in text and computed accessible names"
+  ]
+}
