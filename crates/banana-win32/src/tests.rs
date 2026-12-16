@@ -1,12 +1,18 @@
 //! Windows-only tests for the native helpers.
 
+use std::cell::Cell;
 use std::ffi::c_void;
+use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard};
 
 use banana_os::{InstanceGuard, InstanceOutcome};
+use tao::event_loop::EventLoopBuilder;
 use windows::Win32::UI::WindowsAndMessaging::MSG;
 
-use crate::{Win32InstanceGuard, activate_message_id, is_message, is_message_id, is_message_ref};
+use crate::{
+    Win32InstanceGuard, activate_message_id, install_activation_hook, is_message, is_message_id,
+    is_message_ref,
+};
 
 /// Serializes guard tests because the named mutexes are process-wide.
 static GUARD_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -117,4 +123,23 @@ fn is_message_matches_registered_id_only() {
     // SAFETY: `matching_ptr` comes from a live, initialized `MSG` local; id 0
     // is a valid argument and must never match.
     assert!(!unsafe { is_message(matching_ptr, 0) });
+}
+
+#[test]
+fn activation_hook_installs_on_tao_builder_without_running_event_loop() {
+    let id = activate_message_id();
+    assert_ne!(id, 0, "RegisterWindowMessageW did not return an id");
+
+    let activations = Rc::new(Cell::new(0_u32));
+    let hook_activations = Rc::clone(&activations);
+    let mut builder = EventLoopBuilder::<()>::with_user_event();
+    install_activation_hook(&mut builder, id, move || {
+        hook_activations.set(hook_activations.get() + 1);
+    });
+
+    assert_eq!(
+        activations.get(),
+        0,
+        "installing the hook must not invoke it"
+    );
 }

@@ -18,6 +18,6 @@ mod tests;
 
 #[cfg(windows)]
 pub use activation::is_message_ref;
-pub use activation::{activate_message_id, is_message, is_message_id};
+pub use activation::{activate_message_id, install_activation_hook, is_message, is_message_id};
 pub use instance::Win32InstanceGuard;
 pub use message_box::message_box;

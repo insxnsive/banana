@@ -3,10 +3,15 @@
 //! The primary instance registers `Banana.Activate.v1` as a window message. A
 //! second instance posts that id (with zero parameters, so no data crosses
 //! processes) to the primary window. The primary's tao message hook checks
-//! incoming messages with [`is_message`] or [`is_message_ref`].
+//! incoming messages with [`is_message`] or [`is_message_ref`], or let
+//! [`install_activation_hook`] install that check on a tao event loop builder.
 
 use std::ffi::c_void;
 
+#[cfg(windows)]
+use tao::event_loop::EventLoopBuilder;
+#[cfg(windows)]
+use tao::platform::windows::EventLoopBuilderExtWindows;
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{MSG, RegisterWindowMessageW};
 #[cfg(windows)]
@@ -88,4 +93,61 @@ pub unsafe fn is_message(raw: *const c_void, id: u32) -> bool {
 pub unsafe fn is_message(raw: *const c_void, id: u32) -> bool {
     let _ = (raw, id);
     false
+}
+
+/// Installs the activation message hook on a tao event loop builder.
+///
+/// The hook calls `on_activate` and returns `true`, skipping tao dispatch,
+/// when the message id matches `message_id`. Every other message returns
+/// `false`. An id of `0` never matches, so a failed registration is inert.
+///
+/// This is the supported way for the desktop shell to watch for the
+/// activation message: the raw `MSG` pointer stays inside this crate.
+///
+/// ```text
+/// let slot: Rc<OnceCell<EventLoopProxy<UserEvent>>> = Rc::default();
+/// let hook_slot = Rc::clone(&slot);
+/// banana_win32::install_activation_hook(
+///     &mut builder,
+///     banana_win32::activate_message_id(),
+///     move || {
+///         if let Some(proxy) = hook_slot.get() {
+///             let _ = proxy.send_event(UserEvent::Activate);
+///         }
+///     },
+/// );
+/// let mut event_loop = builder.build();
+/// let _ = slot.set(event_loop.create_proxy());
+/// ```
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn install_activation_hook<T: 'static>(
+    builder: &mut EventLoopBuilder<T>,
+    message_id: u32,
+    mut on_activate: impl FnMut() + 'static,
+) {
+    builder.with_msg_hook(move |raw| {
+        // SAFETY: tao calls this hook with a pointer to the stack MSG it is
+        // about to dispatch. That pointer is valid only for the duration of
+        // this call, and it is never stored or returned, so reading it here
+        // through is_message is sound.
+        if unsafe { is_message(raw, message_id) } {
+            on_activate();
+            true
+        } else {
+            false
+        }
+    });
+}
+
+/// Non-Windows stub: tao message hooks are a Windows feature, so this does
+/// nothing. The generic builder parameter keeps the stub free of tao's
+/// Linux dependencies while still accepting any builder expression.
+#[cfg(not(windows))]
+pub fn install_activation_hook<B>(
+    builder: &mut B,
+    message_id: u32,
+    on_activate: impl FnMut() + 'static,
+) {
+    let _ = (builder, message_id, on_activate);
 }
