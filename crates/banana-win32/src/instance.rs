@@ -55,11 +55,17 @@ impl Win32InstanceGuard {
             close_handle(handle);
         }
     }
-}
 
-impl InstanceGuard for Win32InstanceGuard {
+    /// Runs the mutex logic for `app_id` and calls `forward` only when
+    /// another instance already owns the mutex. Production passes
+    /// [`forward_activate`] through [`InstanceGuard::acquire`]; tests pass a
+    /// local closure so they never search for or post to a window.
     #[allow(unsafe_code)]
-    fn acquire(&mut self, app_id: &str) -> Result<InstanceOutcome, OsError> {
+    pub(crate) fn acquire_with<F: FnOnce()>(
+        &mut self,
+        app_id: &str,
+        forward: F,
+    ) -> Result<InstanceOutcome, OsError> {
         // A guard owns at most one handle, so release a previous primary handle
         // before acquiring again.
         self.release();
@@ -79,14 +85,21 @@ impl InstanceGuard for Win32InstanceGuard {
 
         if already_exists {
             // The named mutex already exists: close our duplicate handle and
-            // ask the primary to activate, sending only the registered id.
+            // let the caller forward the activation request, which sends only
+            // the registered id.
             close_handle(handle);
-            forward_activate();
+            forward();
             return Ok(InstanceOutcome::ForwardedToPrimary);
         }
 
         self.mutex = Some(handle);
         Ok(InstanceOutcome::Primary)
+    }
+}
+
+impl InstanceGuard for Win32InstanceGuard {
+    fn acquire(&mut self, app_id: &str) -> Result<InstanceOutcome, OsError> {
+        self.acquire_with(app_id, forward_activate)
     }
 }
 

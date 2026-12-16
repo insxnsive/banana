@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard};
 
-use banana_os::{InstanceGuard, InstanceOutcome};
+use banana_os::InstanceOutcome;
 use tao::event_loop::EventLoopBuilder;
 use windows::Win32::UI::WindowsAndMessaging::MSG;
 
@@ -23,7 +23,10 @@ fn guard_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Unique per test and per process, so tests never collide with a real Banana.
+/// Unique per test and per process, so the named mutex only sees guards created
+/// by that test. The guard tests call `acquire_with` with a local counter, so
+/// they never run `forward_activate`, never search for or post to any window,
+/// and cannot affect a real Banana process.
 fn unique_app_id(label: &str) -> String {
     format!("w3b-{label}-{}", std::process::id())
 }
@@ -34,18 +37,30 @@ fn guard_lifecycle_primary_forwarded_then_primary_after_drop() {
     let app_id = unique_app_id("lifecycle");
 
     let mut first = Win32InstanceGuard::new();
-    assert_eq!(first.acquire(&app_id), Ok(InstanceOutcome::Primary));
+    let mut first_forwards = 0u32;
+    assert_eq!(
+        first.acquire_with(&app_id, || first_forwards += 1),
+        Ok(InstanceOutcome::Primary)
+    );
+    assert_eq!(first_forwards, 0, "the primary must not forward");
 
     let mut second = Win32InstanceGuard::new();
+    let mut second_forwards = 0u32;
     assert_eq!(
-        second.acquire(&app_id),
+        second.acquire_with(&app_id, || second_forwards += 1),
         Ok(InstanceOutcome::ForwardedToPrimary)
     );
+    assert_eq!(second_forwards, 1, "a duplicate must forward exactly once");
     drop(second);
 
     drop(first);
     let mut third = Win32InstanceGuard::new();
-    assert_eq!(third.acquire(&app_id), Ok(InstanceOutcome::Primary));
+    let mut third_forwards = 0u32;
+    assert_eq!(
+        third.acquire_with(&app_id, || third_forwards += 1),
+        Ok(InstanceOutcome::Primary)
+    );
+    assert_eq!(third_forwards, 0, "a released mutex must not forward");
 }
 
 #[test]
@@ -54,19 +69,34 @@ fn guard_reacquire_releases_previous_handle() {
     let app_id = unique_app_id("reacquire");
 
     let mut guard = Win32InstanceGuard::new();
-    assert_eq!(guard.acquire(&app_id), Ok(InstanceOutcome::Primary));
-    assert_eq!(guard.acquire(&app_id), Ok(InstanceOutcome::Primary));
+    let mut guard_forwards = 0u32;
+    assert_eq!(
+        guard.acquire_with(&app_id, || guard_forwards += 1),
+        Ok(InstanceOutcome::Primary)
+    );
+    assert_eq!(
+        guard.acquire_with(&app_id, || guard_forwards += 1),
+        Ok(InstanceOutcome::Primary)
+    );
+    assert_eq!(guard_forwards, 0, "the owner re-acquiring must not forward");
 
     let mut other = Win32InstanceGuard::new();
+    let mut other_forwards = 0u32;
     assert_eq!(
-        other.acquire(&app_id),
+        other.acquire_with(&app_id, || other_forwards += 1),
         Ok(InstanceOutcome::ForwardedToPrimary)
     );
+    assert_eq!(other_forwards, 1, "a duplicate must forward exactly once");
     drop(other);
 
     drop(guard);
     let mut after_drop = Win32InstanceGuard::new();
-    assert_eq!(after_drop.acquire(&app_id), Ok(InstanceOutcome::Primary));
+    let mut after_forwards = 0u32;
+    assert_eq!(
+        after_drop.acquire_with(&app_id, || after_forwards += 1),
+        Ok(InstanceOutcome::Primary)
+    );
+    assert_eq!(after_forwards, 0, "a released mutex must not forward");
 }
 
 #[test]
