@@ -29,6 +29,7 @@
 .uprow .tx{flex:1;min-width:0}
 .uprow .tl{font-size:14px;font-weight:500;line-height:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .uprow .ar{font-size:12px;color:var(--text2);line-height:16px;margin-top:2px}
+.autotag{display:inline-block;margin-left:4px;padding:0 5px;border:1px solid var(--b2);border-radius:4px;font-size:10px;line-height:14px;font-weight:600;color:var(--text2);vertical-align:1px;white-space:nowrap}
 .uprow .tm{font-size:13px;color:var(--faint);font-variant-numeric:tabular-nums}
 /* Per-row queue controls: reorder inside a zone and remove. They wrap onto their own line under the row so the title,
    duration and unavailable Skip/Retry keep the full width at 300px and 340px. Boundary arrows stay focusable but aria-disabled. */

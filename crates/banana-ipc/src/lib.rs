@@ -72,6 +72,7 @@ pub enum OpName {
     AppleRetry,
     AppleSearch,
     AppleArtist,
+    AppleMix,
     AppleBrowse,
     AppleHiResArt,
     // Player
@@ -149,6 +150,12 @@ pub enum Inbound {
     AppleArtist {
         artist: banana_core::ids::CatalogId,
     },
+    /// A Banana-built "Similar artists mix": the seed song's catalog id and its credited artist. Both must be ids the host
+    /// already gave the page.
+    AppleMix {
+        seed: banana_core::ids::CatalogId,
+        artist: banana_core::ids::CatalogId,
+    },
     /// A read-only Home or Library browse request. `detail` and `cursor` are opaque host-issued handles; no upstream
     /// path, URL, ID or account credential crosses this boundary.
     AppleBrowse(AppleBrowseRequest),
@@ -209,6 +216,11 @@ impl fmt::Debug for Inbound {
                 .finish(),
             Self::AppleArtist { artist } => f
                 .debug_struct("AppleArtist")
+                .field("artist", artist)
+                .finish(),
+            Self::AppleMix { seed, artist } => f
+                .debug_struct("AppleMix")
+                .field("seed", seed)
                 .field("artist", artist)
                 .finish(),
             Self::AppleBrowse(request) => f
@@ -411,6 +423,18 @@ pub enum Outbound {
         similar: Vec<AppleSimilarArtist>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         years: Vec<AppleSongYear>,
+    },
+    /// A Banana-built Similar artists mix, the answer to an `appleMix`: the seed song first, then top songs of its artist
+    /// and up to [`MAX_APPLE_MIX_SIMILAR`] similar artists, interleaved, deduplicated, without songs already current or
+    /// queued, and at most [`MAX_APPLE_MIX_TRACKS`] tracks. Every track joins the allowlist.
+    AppleMix {
+        request: u32,
+        tracks: Vec<banana_core::track::TrackMeta>,
+    },
+    /// An `appleMix` that produced no mix: `request` is always the id of that message.
+    AppleMixFailed {
+        request: u32,
+        code: AppleMixFailure,
     },
     /// A picture on an artist page, sent after it, one message each: the artist's, one album's or one song's. `id` is the
     /// catalog id of that artist, album or song; `art_url` is a local art route path, never a remote URL.
@@ -930,6 +954,10 @@ pub const MAX_APPLE_ARTIST_SONGS: usize = 20;
 pub const MAX_APPLE_ARTIST_ALBUMS: usize = 24;
 /// The most similar artists one `appleArtistPage` message carries.
 pub const MAX_APPLE_ARTIST_SIMILAR: usize = 10;
+/// The most tracks one `appleMix` message carries, seed song included.
+pub const MAX_APPLE_MIX_TRACKS: usize = 25;
+/// The most similar artists a Banana-built Similar artists mix reads.
+pub const MAX_APPLE_MIX_SIMILAR: usize = 5;
 /// The longest Apple catalog id the page may name, in bytes.
 pub const MAX_APPLE_ID_BYTES: usize = 64;
 
@@ -946,6 +974,22 @@ pub enum AppleArtistFailure {
     /// The host no longer holds this artist: it was forgotten after the cap or with a sign out. Searching for a song of the
     /// artist names it again.
     NotListed,
+}
+
+/// Why a Banana-built Similar artists mix could not be given. Wire names as in [`IpcError`], plus `empty`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppleMixFailure {
+    /// Apple Music is not connected, or the helper could not take the mix reads now.
+    AppleUnavailable,
+    /// The helper has too many requests waiting. The page may ask again.
+    AppleBusy,
+    /// Apple has no top songs for this seed artist in this storefront.
+    NotFound,
+    /// The host does not hold this seed song or its credited artist: search or open the artist again.
+    NotListed,
+    /// Apple returned no playable tracks for the mix.
+    Empty,
 }
 
 /// What a picture on an artist page is for.
@@ -1074,6 +1118,7 @@ pub fn allowed(sender: Sender, op: OpName) -> bool {
                 | AppleRetry
                 | AppleSearch
                 | AppleArtist
+                | AppleMix
                 | AppleBrowse
                 | AppleHiResArt
         ),
@@ -1206,6 +1251,13 @@ struct AppleArtistPayload {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AppleMixPayload {
+    seed: String,
+    artist: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AppleHiResArtPayload {
     art_url: String,
 }
@@ -1249,6 +1301,15 @@ fn parse_payload(op: OpName, payload: Value) -> Result<Inbound, IpcError> {
             }
             let artist = banana_core::ids::CatalogId::new(artist).map_err(|_| IpcError::Bounds)?;
             Inbound::AppleArtist { artist }
+        }
+        AppleMix => {
+            let AppleMixPayload { seed, artist } = parse(payload)?;
+            if !is_apple_path_id(&seed) || !is_apple_path_id(&artist) {
+                return Err(IpcError::Bounds);
+            }
+            let seed = banana_core::ids::CatalogId::new(seed).map_err(|_| IpcError::Bounds)?;
+            let artist = banana_core::ids::CatalogId::new(artist).map_err(|_| IpcError::Bounds)?;
+            Inbound::AppleMix { seed, artist }
         }
         AppleBrowse => {
             let request: AppleBrowseRequest = parse(payload)?;

@@ -16,11 +16,12 @@ use banana_core::session::{AccountEvent, Input, QueueSnapshot};
 use banana_core::track::{PlainText, TrackMeta};
 use banana_ipc::{
     AppleAlbum, AppleArtistCredit, AppleArtistFailure, AppleBrowseArtKey, AppleBrowseEnabled,
-    AppleBrowseFailure, AppleBrowseItem, AppleBrowseRequest, AppleBrowseView, AppleReason,
-    AppleRowAvailability, AppleSearchFailure, AppleSimilarArtist, AppleSongYear, AppleState,
-    AppleTrackArtist, ArtistArtKind, CollectionScope, IpcError, MAX_APPLE_ARTIST_ALBUMS,
-    MAX_APPLE_ARTIST_SIMILAR, MAX_APPLE_ARTIST_SONGS, MAX_APPLE_RESULTS, MAX_FRAME_BYTES,
-    MAX_QUERY_BYTES, Outbound, ResourceKind, ResourceNamespace, ResourceProvider, ResourceRef,
+    AppleBrowseFailure, AppleBrowseItem, AppleBrowseRequest, AppleBrowseView, AppleMixFailure,
+    AppleReason, AppleRowAvailability, AppleSearchFailure, AppleSimilarArtist, AppleSongYear,
+    AppleState, AppleTrackArtist, ArtistArtKind, CollectionScope, IpcError,
+    MAX_APPLE_ARTIST_ALBUMS, MAX_APPLE_ARTIST_SIMILAR, MAX_APPLE_ARTIST_SONGS,
+    MAX_APPLE_MIX_TRACKS, MAX_APPLE_RESULTS, MAX_FRAME_BYTES, MAX_QUERY_BYTES, Outbound,
+    ResourceKind, ResourceNamespace, ResourceProvider, ResourceRef,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hasher};
@@ -37,6 +38,9 @@ pub const APPLE_ARTIST_CAP: usize = 512;
 
 /// Artist requests that may wait for an answer at once. The oldest is forgotten first, and its answer is then dropped.
 pub const APPLE_ARTIST_REQUESTS: usize = 16;
+
+/// Similar-artists mix requests that may wait for an answer at once. The oldest is forgotten first.
+pub const APPLE_MIX_REQUESTS: usize = 4;
 
 /// Searches that may wait for an answer at once. The oldest is forgotten first, and its answer is then dropped.
 pub const APPLE_SEARCH_REQUESTS: usize = 16;
@@ -89,6 +93,11 @@ pub enum AppleRequest {
     },
     /// Read the page of an artist the router handed out. `request` is the id of the page's `appleArtist` message.
     Artist {
+        request: u32,
+        artist: CatalogId,
+    },
+    /// Build a Banana Similar artists mix around one artist for the `appleMix` message with this id.
+    Mix {
         request: u32,
         artist: CatalogId,
     },
@@ -149,6 +158,15 @@ pub enum AppleEvent {
     ArtistFailed {
         request: u32,
         failure: AppleArtistFailure,
+    },
+    /// A built Similar artists mix: top songs interleaved across the seed artist and similar artists, deduplicated.
+    MixReady {
+        request: u32,
+        tracks: Vec<TrackMeta>,
+    },
+    MixFailed {
+        request: u32,
+        failure: AppleMixFailure,
     },
     /// A picture on an artist page, as an `/art/` route path. The router sends it on only for the artist, an album or a song
     /// that page named, once, and while that page is among the latest [`ARTIST_ART_PAGES`].
@@ -269,6 +287,8 @@ pub(super) struct Apple {
     /// Artist requests the page made that no answer has settled yet, as (request id, artist asked for), oldest first. An
     /// artist page or failure is accepted only for a request in here, once, and only for the artist that was asked for.
     artist_requests: VecDeque<(u32, CatalogId)>,
+    /// Similar-artists mix requests waiting for an answer, as (request id, seed song, credited artist), oldest first.
+    mix_requests: VecDeque<(u32, CatalogId, CatalogId)>,
     /// High-resolution cover requests the page made that no answer has settled yet, as (request id, path shown), oldest
     /// first. An answer is passed on only for a request in here, once, and only for the path that was asked for.
     hires_requests: VecDeque<(u32, String)>,
@@ -666,6 +686,72 @@ impl Router {
                     return Vec::new();
                 }
                 vec![Outbound::AppleArtistFailed {
+                    request,
+                    code: failure,
+                }]
+            }
+            AppleEvent::MixReady { request, tracks } => {
+                let Some((seed, _)) = self.take_mix_request(request) else {
+                    return Vec::new();
+                };
+                // Songs already current or upcoming are dropped so a mix adds something new; the seed song stays first.
+                let queued: HashSet<TrackIdentity> = match self.session.snapshot() {
+                    QueueSnapshot::Open {
+                        current,
+                        picks,
+                        lane,
+                        tail,
+                        ..
+                    } => current
+                        .into_iter()
+                        .chain(picks)
+                        .chain(lane)
+                        .chain(tail)
+                        .map(|view| view.entry.track.identity)
+                        .filter(|identity| matches!(identity, TrackIdentity::Catalog(_)))
+                        .collect(),
+                    QueueSnapshot::Locked { .. } => HashSet::new(),
+                };
+                let mut seen = HashSet::new();
+                let mut mix = Vec::new();
+                if let Some(track) = self
+                    .apple
+                    .allowed
+                    .get(&TrackIdentity::Catalog(seed))
+                    .map(|entry| entry.track.clone())
+                {
+                    seen.insert(track.identity.clone());
+                    mix.push(track);
+                }
+                for track in tracks {
+                    if !matches!(track.identity, TrackIdentity::Catalog(_)) {
+                        continue;
+                    }
+                    if queued.contains(&track.identity) || !seen.insert(track.identity.clone()) {
+                        continue;
+                    }
+                    mix.push(track);
+                    if mix.len() >= MAX_APPLE_MIX_TRACKS {
+                        break;
+                    }
+                }
+                if mix.is_empty() {
+                    return vec![Outbound::AppleMixFailed {
+                        request,
+                        code: AppleMixFailure::Empty,
+                    }];
+                }
+                self.allow_apple_tracks(mix.iter().cloned());
+                vec![Outbound::AppleMix {
+                    request,
+                    tracks: mix,
+                }]
+            }
+            AppleEvent::MixFailed { request, failure } => {
+                if self.take_mix_request(request).is_none() {
+                    return Vec::new();
+                }
+                vec![Outbound::AppleMixFailed {
                     request,
                     code: failure,
                 }]
@@ -1128,6 +1214,19 @@ impl Router {
             .map(|(_, artist)| artist)
     }
 
+    /// The seed song and credited artist of a live mix request; the request is over.
+    fn take_mix_request(&mut self, request: u32) -> Option<(CatalogId, CatalogId)> {
+        let at = self
+            .apple
+            .mix_requests
+            .iter()
+            .position(|(known, _, _)| *known == request)?;
+        self.apple
+            .mix_requests
+            .remove(at)
+            .map(|(_, seed, artist)| (seed, artist))
+    }
+
     fn allow_apple_artist(&mut self, artist: CatalogId) {
         let apple = &mut self.apple;
         if apple.artists.insert(artist.clone()) {
@@ -1245,7 +1344,15 @@ impl Router {
                     request,
                     code: AppleArtistFailure::AppleUnavailable,
                 });
-        searches.chain(artists).collect()
+        let mixes =
+            self.apple
+                .mix_requests
+                .drain(..)
+                .map(|(request, _, _)| Outbound::AppleMixFailed {
+                    request,
+                    code: AppleMixFailure::AppleUnavailable,
+                });
+        searches.chain(artists).chain(mixes).collect()
     }
 
     /// The existing wipe order for a sign-out, then the queue opens again empty so local music keeps working.
@@ -1352,6 +1459,37 @@ impl Router {
                     self.apple.artist_requests.pop_front();
                 }
                 self.apple.requests.push(AppleRequest::Artist {
+                    request: id,
+                    artist: artist.clone(),
+                });
+                Vec::new()
+            }
+            Inbound::AppleMix { seed, artist } => {
+                // Seed song and credited artist must both be ids the host already gave the page.
+                if !self.apple.artists.contains(artist)
+                    || !self
+                        .apple
+                        .allowed
+                        .contains_key(&TrackIdentity::Catalog(seed.clone()))
+                {
+                    return Some(vec![Outbound::AppleMixFailed {
+                        request: id,
+                        code: AppleMixFailure::NotListed,
+                    }]);
+                }
+                if !matches!(self.apple.state, Some((AppleState::Connected, _))) {
+                    return Some(vec![Outbound::AppleMixFailed {
+                        request: id,
+                        code: AppleMixFailure::AppleUnavailable,
+                    }]);
+                }
+                self.apple
+                    .mix_requests
+                    .push_back((id, seed.clone(), artist.clone()));
+                while self.apple.mix_requests.len() > APPLE_MIX_REQUESTS {
+                    self.apple.mix_requests.pop_front();
+                }
+                self.apple.requests.push(AppleRequest::Mix {
                     request: id,
                     artist: artist.clone(),
                 });
@@ -3660,6 +3798,193 @@ mod tests {
         });
         assert!(out.is_empty(), "{out:?}");
         assert!(router.apple.artists.is_empty());
+    }
+
+    #[test]
+    fn a_mix_request_needs_a_known_seed_and_artist_and_connected_apple() {
+        let (mut router, _) = router();
+        let out = router.relay_with_id(
+            3,
+            Inbound::AppleMix {
+                seed: cid("100"),
+                artist: cid("5765"),
+            },
+        );
+        assert!(
+            matches!(
+                out.as_slice(),
+                [Outbound::AppleMixFailed {
+                    request: 3,
+                    code: AppleMixFailure::NotListed
+                }]
+            ),
+            "{out:?}"
+        );
+        assert!(router.take_apple_requests().is_empty());
+        found(&mut router, &[apple("100", "Seed")]);
+        router.apple_event(AppleEvent::TrackArtists(vec![(cid("100"), credit("5765"))]));
+        let out = router.relay_with_id(
+            4,
+            Inbound::AppleMix {
+                seed: cid("100"),
+                artist: cid("5765"),
+            },
+        );
+        assert!(out.is_empty(), "{out:?}");
+        assert_eq!(
+            router.take_apple_requests(),
+            [AppleRequest::Mix {
+                request: 4,
+                artist: cid("5765")
+            }]
+        );
+        router.apple_event(AppleEvent::Status {
+            state: AppleState::Recovering,
+            reason: None,
+        });
+        let out = router.relay_with_id(
+            5,
+            Inbound::AppleMix {
+                seed: cid("100"),
+                artist: cid("5765"),
+            },
+        );
+        assert!(
+            matches!(
+                out.as_slice(),
+                [Outbound::AppleMixFailed {
+                    request: 5,
+                    code: AppleMixFailure::AppleUnavailable
+                }]
+            ),
+            "{out:?}"
+        );
+        assert!(router.take_apple_requests().is_empty());
+    }
+
+    #[test]
+    fn mix_ready_keeps_the_seed_first_drops_current_and_tail_and_allowlists_new_tracks() {
+        let (mut router, _) = router();
+        found(
+            &mut router,
+            &[
+                apple("100", "Seed"),
+                apple("200", "Current"),
+                apple("300", "New"),
+                apple("400", "Tail"),
+            ],
+        );
+        router.apple_event(AppleEvent::TrackArtists(vec![(cid("100"), credit("5765"))]));
+        play_now(&mut router, apple("200", "Current"));
+        command(
+            &mut router,
+            Command::AddToEnd {
+                track: apple("400", "Tail"),
+            },
+        );
+        router.take_apple_requests();
+        let out = router.relay_with_id(
+            9,
+            Inbound::AppleMix {
+                seed: cid("100"),
+                artist: cid("5765"),
+            },
+        );
+        assert!(out.is_empty(), "{out:?}");
+        router.take_apple_requests();
+        let out = router.apple_event(AppleEvent::MixReady {
+            request: 9,
+            tracks: vec![
+                apple("100", "Seed"),
+                apple("200", "Current"),
+                apple("300", "New"),
+                apple("400", "Tail"),
+                apple("300", "New"),
+            ],
+        });
+        let [Outbound::AppleMix { request, tracks }] = out.as_slice() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(*request, 9);
+        let ids: Vec<&str> = tracks
+            .iter()
+            .map(|track| match &track.identity {
+                TrackIdentity::Catalog(id) => id.as_str(),
+                _ => panic!("not catalog"),
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            ["100", "300"],
+            "seed first, queued current/tail dropped, duplicate dropped"
+        );
+        assert!(
+            router
+                .allowed_apple_track(&apple("300", "New").identity)
+                .is_some()
+        );
+        // One answer settles the request; a later failure or repeated ready is dropped.
+        assert!(
+            router
+                .apple_event(AppleEvent::MixFailed {
+                    request: 9,
+                    failure: AppleMixFailure::AppleBusy
+                })
+                .is_empty()
+        );
+        assert!(
+            router
+                .apple_event(AppleEvent::MixReady {
+                    request: 9,
+                    tracks: vec![apple("300", "New")]
+                })
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_account_change_ends_a_waiting_mix_request_and_a_late_answer_is_dropped() {
+        let (mut router, _) = router();
+        router.apple_event(AppleEvent::Account(AppleAccount::SignedIn(evidence(
+            "us", "aa",
+        ))));
+        found(&mut router, &[apple("100", "Seed")]);
+        router.apple_event(AppleEvent::TrackArtists(vec![(cid("100"), credit("5765"))]));
+        assert!(
+            router
+                .relay_with_id(
+                    11,
+                    Inbound::AppleMix {
+                        seed: cid("100"),
+                        artist: cid("5765")
+                    }
+                )
+                .is_empty()
+        );
+        router.take_apple_requests();
+        let out = router.apple_event(AppleEvent::Account(AppleAccount::SignedIn(evidence(
+            "us", "bb",
+        ))));
+        assert!(
+            out.iter().any(|message| matches!(
+                message,
+                Outbound::AppleMixFailed {
+                    request: 11,
+                    code: AppleMixFailure::AppleUnavailable
+                }
+            )),
+            "{out:?}"
+        );
+        let late = router.apple_event(AppleEvent::MixReady {
+            request: 11,
+            tracks: vec![apple("300", "Late")],
+        });
+        assert!(late.is_empty(), "{late:?}");
+        assert!(
+            router
+                .allowed_apple_track(&apple("300", "Late").identity)
+                .is_none()
+        );
     }
 
     #[test]

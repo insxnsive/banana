@@ -477,6 +477,7 @@ impl Router {
             | Inbound::AppleRetry
             | Inbound::AppleSearch { .. }
             | Inbound::AppleArtist { .. }
+            | Inbound::AppleMix { .. }
             | Inbound::AppleBrowse(_)
             | Inbound::AppleHiResArt { .. } => {
                 return vec![Outbound::Error {

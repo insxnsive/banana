@@ -16,6 +16,7 @@ import {appleCreditKey, artistLinkHtml} from '../ui/links.js';
 import {cancelWithin} from '../views/sidebarMotion.js';
 import {refreshSettings} from '../views/settings.js';
 import {logoLabel, scCredit, scLogo, workLink} from '../soundcloud.js';
+import {autoplayNotice, isAutoplayPick} from '../radio.js';
 import {syncSling} from '../slingshot.js';
 
 let sonicBrand = null;
@@ -123,7 +124,8 @@ function upRowHtml(e, i, list) {
  const upOff = upMoveOk(list, i, -1) ? '' : ' aria-disabled="true"';
  const downOff = upMoveOk(list, i, 1) ? '' : ' aria-disabled="true"';
  const more = keyOk(e.key) ? '<button class="iconbtn" data-act="rowMore" data-key="' + esc(e.key) + '"' + (e.unavailable ? ' data-unavailable="true"' : '') + ' aria-haspopup="menu" aria-expanded="false" aria-label="More options for ' + title + '">' + icon('more') + '</button>' : '';
- return '<div class="uprow' + (u.sc ? ' sc' : '') + '" role="listitem" data-song="' + esc(e.song) + '"><button class="upbtn" data-act="jump"' + dk + ' aria-label="Play ' + title + ' by ' + esc(artistName(u)) + ' now">' + artHtml(songCover(e.song)) + '<span class="tx"><span class="tl db">' + title + '</span>' + (e.unavailable && !u.sc ? '' : '<span class="ar ellipsis db">' + esc(artistName(u)) + '</span>') + (e.unavailable ? upWarn(e.unavailable) : '') + '</span></button>' + (u.sc ? scLogo(workLink(u), logoLabel(u), 'sclogo-row') : '') + (e.unavailable ? '<button class="mini" data-act="skipU"' + dk + '>Skip</button><button class="mini" data-act="retryU"' + dk + '>Retry</button>' : u.sc && !u.durationMs ? '' : '<span class="tm">' + fmt(u.durationMs) + '</span>') + more + '<span class="upacts"><button class="upact" data-act="moveUp"' + dk + upOff + ' aria-label="Move ' + title + ' up in Up next" title="Move up">' + icon('up', 2.2) + '</button><button class="upact" data-act="moveDown"' + dk + downOff + ' aria-label="Move ' + title + ' down in Up next" title="Move down">' + icon('down', 2.2) + '</button><button class="upact" data-act="removeQ"' + dk + ' aria-label="Remove ' + title + ' from Up next" title="Remove from queue">' + icon('x', 2.2) + '</button></span></div>';
+ const auto = isAutoplayPick(e.key) ? '<span class="autotag" title="Added by autoplay">Autoplay</span>' : '';
+ return '<div class="uprow' + (u.sc ? ' sc' : '') + (auto ? ' autoplay' : '') + '" role="listitem" data-song="' + esc(e.song) + '"><button class="upbtn" data-act="jump"' + dk + ' aria-label="Play ' + title + ' by ' + esc(artistName(u)) + ' now">' + artHtml(songCover(e.song)) + '<span class="tx"><span class="tl db">' + title + '</span>' + (e.unavailable && !u.sc ? '' : '<span class="ar ellipsis db">' + esc(artistName(u)) + (!e.unavailable ? ' ' + auto : '') + '</span>') + (e.unavailable ? upWarn(e.unavailable) + auto : '') + '</span></button>' + (u.sc ? scLogo(workLink(u), logoLabel(u), 'sclogo-row') : '') + (e.unavailable ? '<button class="mini" data-act="skipU"' + dk + '>Skip</button><button class="mini" data-act="retryU"' + dk + '>Retry</button>' : u.sc && !u.durationMs ? '' : '<span class="tm">' + fmt(u.durationMs) + '</span>') + more + '<span class="upacts"><button class="upact" data-act="moveUp"' + dk + upOff + ' aria-label="Move ' + title + ' up in Up next" title="Move up">' + icon('up', 2.2) + '</button><button class="upact" data-act="moveDown"' + dk + downOff + ' aria-label="Move ' + title + ' down in Up next" title="Move down">' + icon('down', 2.2) + '</button><button class="upact" data-act="removeQ"' + dk + ' aria-label="Remove ' + title + ' from Up next" title="Remove from queue">' + icon('x', 2.2) + '</button></span></div>';
 }
 
 /* Confirming Clear closes the dialog and empties Up next, so its Clear button disappears in the next redraw. The panel's
@@ -163,7 +165,8 @@ export function renderNP() {
  }
 
  const up = S.up.slice(0, UP_NEXT_CAP);
- const list = up.length ? up.map((e, i) => upRowHtml(e, i, S.up)).join('') : '<div class="upempty">Nothing queued. Songs you play next show up here.</div>';
+ const notice = autoplayNotice();
+ const list = up.length ? up.map((e, i) => upRowHtml(e, i, S.up)).join('') : '<div class="upempty">' + (notice ? esc(notice) : 'Nothing queued. Songs you play next show up here.') + '</div>';
  cancelWithin(np);
  const active = typeof document !== 'undefined' ? document.activeElement : null;
  let focusSpec = null;
@@ -225,7 +228,7 @@ export function onPlayerChange(opts = {}) {
   settleSongTransitions();
  } else if (!songId) settleSongTransitions();
  // A SoundCloud playlist renames its entry as the widget moves to the next sound.
- const key = JSON.stringify([shown, s && s.sc ? [s.title, s.artistName, s.albumName, s.sc.sound, s.art] : 0, s && s.apple ? [s.title, s.artistName, s.albumName, artKey(s.art), appleCreditKey(s)] : 0, S.up.map(e => { const u = song(e.song); return u && u.sc ? u.title + '|' + u.artistName + '|' + u.art : u && u.apple ? 'a|' + artKey(u.art) : 0; }), S.cur && S.cur.key, S.cur && S.cur.song, S.cur && S.cur.unavailable, S.cur && S.cur.unavailable && S.canNext, S.up.map(e => e.key + (e.unavailable ? '!' + e.unavailable : '')), S.locked, side]);
+ const key = JSON.stringify([shown, s && s.sc ? [s.title, s.artistName, s.albumName, s.sc.sound, s.art] : 0, s && s.apple ? [s.title, s.artistName, s.albumName, artKey(s.art), appleCreditKey(s)] : 0, S.up.map(e => { const u = song(e.song); return u && u.sc ? u.title + '|' + u.artistName + '|' + u.art : u && u.apple ? 'a|' + artKey(u.art) : 0; }), S.cur && S.cur.key, S.cur && S.cur.song, S.cur && S.cur.unavailable, S.cur && S.cur.unavailable && S.canNext, S.up.map(e => e.key + (e.unavailable ? '!' + e.unavailable : '') + (isAutoplayPick(e.key) ? '*' : '')), S.locked, side, autoplayNotice()]);
  if (key !== lastNPKey) { lastNPKey = key; renderNP(); }
  // Local-only settings lock while an Apple Music song plays: an open Settings window follows the song.
  const appleNow = !!(s && s.apple);

@@ -20,6 +20,7 @@ import {keyboardFocus} from './player/cover.js';
 import {listFilterKey, listToolsAction, onListFilterEvent, rowTypeAheadKey} from './listActions.js';
 import {focusHideOnQueueClear, mountSonicBrand, npShown, onPlayerChange, toggleCoverInSidebar, unmountSonicBrand, updateSleepButton} from './player/nowplaying.js';
 import {P, beginProviderAction, pauseSyncRetries, resumeSyncRetries} from './providers.js';
+import {initRadio} from './radio.js';
 import {back, fwd, go, route} from './router.js';
 import {isNativeContextTarget, openContextMenuFor} from './rowMenus.js';
 import {LIST_KEYS, LIST_PAGE, bindShortcutSheet, closeShortcutSheet, isTypingTarget, listTargetIndex, openShortcutSheet, resolveShortcut, shortcutContext} from './shortcuts.js';
@@ -179,7 +180,12 @@ document.addEventListener('click', e => {
   default: browseAct(act, b);
  }
 });
-document.addEventListener('click', e => { if (e.target.closest('[data-set]') && !e.target.closest('[data-act]')) settingControl(e.target.closest('[data-set]')); });
+document.addEventListener('click', e => {
+ const setEl = e.target.closest('[data-set]');
+ if (!setEl || e.target.closest('[data-act]')) return;
+ settingControl(setEl);
+ if (setEl.dataset.set === 'autoplay') onPlayerChange({repaintOnly: true});
+});
 document.addEventListener('dblclick', e => {
  const tr = e.target.closest('.tt tbody tr'); if (!tr || tr.dataset.unavailable === 'true' || e.target.closest('button')) return;
  if (browseRowPlay(tr)) return;
@@ -369,6 +375,7 @@ if (!live && store.settings.resume && store.resume && song(store.resume.song)) {
 applySettings();
 renderView({keepFocus: true});
 mountSonicBrand();
+initRadio({repaint: () => onPlayerChange({repaintOnly: true})});
 initSleepTimer({pause: () => { if (S.cur && S.playing) A.toggle(); }, change: updateSleepButton, tick: updateSleepButton});
 onPlayerChange();
 if (live) {

@@ -16,6 +16,7 @@ import {onLinkError, onLinkQueued, scSong} from './soundcloud.js';
 import {P, PROVIDER_ACCOUNTS_LIMITS, applyProviderAccounts, isSongPlayable} from './providers.js';
 import {appleEntrySong, beginQueueArt, endQueueArt, onAppleError, onAppleResults, onAppleSearchArt, onAppleSearchFailed, onAppleStatus, refreshSearchArt} from './apple.js';
 import {onAppleArtistArt, onAppleArtistFailed, onAppleArtistPage, onAppleTrackArtists} from './appleArtist.js';
+import {cancelAutoplay, onAppleMix, onAppleMixFailed, onQueueSnapshot, onRadioConnection} from './radio.js';
 import {onAppleBrowseArt, onAppleBrowseFailed, onAppleBrowseMeta, onAppleBrowsePage, onAppleBrowseState} from './appleBrowse.js';
 import {onAppleHiResArt} from './appleHiRes.js';
 import {WIRE} from './logic/appleWire.js';
@@ -168,7 +169,7 @@ export const A = {
    if (track) send('addToEnd', {track});
   }
  },
- toggle() { if (live) send('togglePlay'); else Sim.toggle(); },
+ toggle() { if (S.cur && S.playing) cancelAutoplay(); if (live) send('togglePlay'); else Sim.toggle(); },
  next() { noteSongDirection('next'); nudgeSkip('next'); if (live) send('next'); else Sim.skip(false); },
  // Previous after more than 3 s into a song only restarts it: no nudge, and no cover motion since the song does not change.
  prev() { seekMarker.count++; noteSongDirection('prev'); if (position() <= 3000) nudgeSkip('prev'); if (live) send('previous'); else Sim.prev(); },
@@ -216,9 +217,9 @@ export const A = {
   Sim.insert(ids, at);
   toast(ids.length === 1 ? 'Added ' + song(ids[0]).title + ' to the queue' : ids.length + ' songs added to the queue');
  },
- clear() { if (!S.up.length) return; if (!live) { Sim.clear(); toast('Up next cleared'); return; } send('clearQueue'); },
+ clear() { cancelAutoplay(); if (!S.up.length) return; if (!live) { Sim.clear(); toast('Up next cleared'); return; } send('clearQueue'); },
  shuffle() { const on = !S.shuffle; if (live) send('setShuffle', {on}); else Sim.setShuffle(on); },
- repeat() { const m = {off: 'all', all: 'one', one: 'off'}[S.repeat] || 'off'; if (live) send('setRepeat', {mode: m}); else Sim.setRepeat(m); },
+ repeat() { const m = {off: 'all', all: 'one', one: 'off'}[S.repeat] || 'off'; if (m !== 'off') cancelAutoplay(); if (live) send('setRepeat', {mode: m}); else Sim.setRepeat(m); },
  // `silent` updates the page only (a slider drag between two sends); the release sends the final value.
  volume(v, muted, silent = false) {
   S.volume = clamp(Math.round(v), 0, 100);
@@ -260,6 +261,7 @@ export function applySnapshot(p) {
  const prevSong = curSong();
  const prevSongId = prevSong ? prevSong.id : null;
  const prevPlaying = S.playing, prevPending = S.playPending;
+ const prevUpKeys = S.up.map(e => e.key);
  const heldPos = position();
  S.locked = !open;
  beginQueueArt();
@@ -310,6 +312,7 @@ export function applySnapshot(p) {
  if (S.cur && S.cur.key !== prevKey) played(S.cur.song);
  if (!open && $('#keep').open) { L.prompt = null; $('#keep').close(); }
  if (!open) { const clearQDialog = $('#clearQ'); if (clearQDialog && clearQDialog.open) clearQDialog.close(); }
+ onQueueSnapshot({upKeys: prevUpKeys});
  onPlayerChange();
  if (artChanged) refreshSearchArt();
 }
@@ -466,13 +469,15 @@ export function onBridge(m) {
    // The host already applied the value for this run; only writing it to disk failed, so nothing reverts.
    case 'settingsSaveFailed': toast('Couldn\'t save settings.'); break;
    // A host without a library answers the request with an error; that is not the user's doing.
-   case WIRE.out.status: onAppleStatus(m.payload); break;
+   case WIRE.out.status: onAppleStatus(m.payload); onRadioConnection(); break;
    case WIRE.out.results: onAppleResults(m.payload); break;
    case WIRE.out.searchFailed: onAppleSearchFailed(m.payload); break;
    case WIRE.out.searchArt: onAppleSearchArt(m.payload); break;
    case WIRE.out.artistPage: onAppleArtistPage(m.payload); break;
    case WIRE.out.artistArt: onAppleArtistArt(m.payload); break;
    case WIRE.out.artistFailed: onAppleArtistFailed(m.payload); break;
+   case WIRE.out.mix: onAppleMix(m.payload); break;
+   case WIRE.out.mixFailed: onAppleMixFailed(m.payload); break;
    case WIRE.out.trackArtists: onAppleTrackArtists(m.payload); break;
    case WIRE.out.browseState: onAppleBrowseState(m.payload); break;
    case WIRE.out.browsePage: onAppleBrowsePage(m.payload); break;

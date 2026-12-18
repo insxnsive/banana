@@ -11,7 +11,7 @@
         "seekCommit", "seekCancel", "setShuffle", "setRepeat", "undo", "retryEntry",
         "skipUnavailable", "setVolume", "signOut", "requestDiagnostics", "requestLibrary",
         "requestSettings", "setSetting", "windowTheme", "addFolder", "removeFolder", "rescan", "clearArtCache",
-        "appleSignIn", "appleSignOut", "appleRetry", "appleSearch", "appleArtist", "appleBrowse", "appleHiResArt"
+        "appleSignIn", "appleSignOut", "appleRetry", "appleSearch", "appleArtist", "appleMix", "appleBrowse", "appleHiResArt"
     ];
     const emptyOps = new Set([
         "next", "previous", "togglePlay", "seekCancel", "signOut", "requestDiagnostics", "requestLibrary",

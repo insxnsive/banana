@@ -17,8 +17,8 @@ import {APPLE_ID, cleanIdentity, str} from './clean.js';
    There is no gate flag on the wire: the host sends appleStatus only while the Apple route is on.
    A page that never receives one shows nothing about Apple. */
 export const WIRE = {
- in: {signIn: 'appleSignIn', signOut: 'appleSignOut', retry: 'appleRetry', search: 'appleSearch', artist: 'appleArtist', browse: 'appleBrowse', hiResArt: 'appleHiResArt'},
- out: {status: 'appleStatus', results: 'appleSearchResults', searchFailed: 'appleSearchFailed', searchArt: 'appleSearchArt', artistPage: 'appleArtistPage', artistArt: 'appleArtistArt', artistFailed: 'appleArtistFailed', trackArtists: 'appleTrackArtists', browseState: 'appleBrowseState', browsePage: 'appleBrowsePage', browseFailed: 'appleBrowseFailed', browseArt: 'appleBrowseArt', browseMeta: 'appleBrowseMeta', hiResArt: 'appleHiResArt'},
+ in: {signIn: 'appleSignIn', signOut: 'appleSignOut', retry: 'appleRetry', search: 'appleSearch', artist: 'appleArtist', mix: 'appleMix', browse: 'appleBrowse', hiResArt: 'appleHiResArt'},
+ out: {status: 'appleStatus', results: 'appleSearchResults', searchFailed: 'appleSearchFailed', searchArt: 'appleSearchArt', artistPage: 'appleArtistPage', artistArt: 'appleArtistArt', artistFailed: 'appleArtistFailed', mix: 'appleMix', mixFailed: 'appleMixFailed', trackArtists: 'appleTrackArtists', browseState: 'appleBrowseState', browsePage: 'appleBrowsePage', browseFailed: 'appleBrowseFailed', browseArt: 'appleBrowseArt', browseMeta: 'appleBrowseMeta', hiResArt: 'appleHiResArt'},
  field: {click: 'click', query: 'query', queryId: 'query_id', tracks: 'tracks', state: 'state', reason: 'reason', artUrl: 'artUrl', code: 'code', trackId: 'id', coverUrl: 'art_url', artist: 'artist', request: 'request'}
 };
 /* Artist pages (added to the contract above):
@@ -186,6 +186,22 @@ export function cleanArtistArt(p) {
 export function cleanArtistFailed(p) {
  if (!record(p) || !u32(p.request)) return null;
  return {request: p.request, code: ARTIST_FAILURES.includes(p.code) ? p.code : 'appleUnavailable'};
+}
+
+/* Similar artists mix (added to the contract):
+     appleMix {seed, artist}                     seed is the catalog id of the seed song, artist the credited catalog artist
+                                                 the host already named; both are checked again by the host
+     appleMix {request, tracks}                  the answer: request is the id of the appleMix message, tracks are plain
+                                                 catalog track metadata, seed song first, at most 25
+     appleMixFailed {request, code}              code is one of MIX_FAILURES; an unknown code ends the request as unavailable */
+export const MIX_FAILURES = ['appleUnavailable', 'appleBusy', 'notFound', 'notListed', 'empty'];
+export function cleanMix(p) {
+ if (!record(p) || !u32(p.request) || !Array.isArray(p.tracks)) return null;
+ return {request: p.request, tracks: cleanTracks(p.tracks)};
+}
+export function cleanMixFailed(p) {
+ if (!record(p) || !u32(p.request)) return null;
+ return {request: p.request, code: MIX_FAILURES.includes(p.code) ? p.code : 'appleUnavailable'};
 }
 
 /* ---------- Home and Library browse (PR #68 contract) ----------
