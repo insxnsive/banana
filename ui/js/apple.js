@@ -4,6 +4,7 @@ import {live, send} from './host.js';
 import {artUrl, cleanSearchArt, cleanStatus, cleanTracks, clipQuery, u32, WIRE} from './logic/appleWire.js';
 import {APPLE_LOCK_NOTE, ERROR_TOASTS, LOCAL_ONLY_KEYS, SEARCH_LINES, describeStatus} from './logic/appleText.js';
 import {cleanIdentity, str} from './logic/clean.js';
+import {parseSearchQuery} from './logic/searchDiscovery.js';
 import {route} from './router.js';
 import {onPlayerChange} from './player/nowplaying.js';
 import {Lib, curSong, inPlayer, isLocal, song, songFromMeta} from './state.js';
@@ -132,14 +133,19 @@ function remember(entry) {
   retire(AP.cache.get(oldest)); AP.cache.delete(oldest);
  }
 }
-export const searchOf = q => AP.cache.get(clipQuery(q)) || null;
+/* The card and Apple search show only the free-text part of a field-tag query; `lyrics:` stays unavailable. */
+const searchTerm = term => {
+ const p = parseSearchQuery(String(term ?? ''));
+ return p.lyrics ? '' : p.freeText;
+};
+export const searchOf = q => AP.cache.get(clipQuery(searchTerm(q))) || null;
 
 /* Sends one search for `term` and starts its entry. Asking again for the same text starts it over; other queries are left as
    they are. The caller draws the page, so this does not. It never waits for ever: the entry ends with a message after
    SEARCH_TIMEOUT_MS. */
 export function appleSearch(term) {
  if (!live || !appleConnected()) return;
- const q = clipQuery(term);
+ const q = clipQuery(searchTerm(term));
  if (!q) return;
  retire(AP.cache.get(q));
  const entry = {key: q, id: null, state: 'failed', ids: [], error: 'unavailable', timer: 0};
@@ -156,8 +162,8 @@ export function appleSearch(term) {
    rows of another query. A page redrawn for any other reason leaves entries as they are. */
 export function ensureAppleSearch(q, navigated) {
  if (!live || !appleConnected()) return;
- const text = String(q || '');
- if (!text.trim() || looksLikeSoundCloud(text)) return;
+ const text = searchTerm(q);
+ if (!text || looksLikeSoundCloud(text)) return;
  const entry = searchOf(text);
  if (!entry || (navigated && entry.state === 'failed')) appleSearch(text);
 }

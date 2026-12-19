@@ -1,3 +1,5 @@
+import {matchesAllFields, parseSearchQuery} from './searchDiscovery.js';
+
 export const SEARCH_RULES = {
   exact: 100,        // whole name equals the query
   prefix: 96,        // name starts with the query; Apple's order breaks near-exact ties
@@ -106,10 +108,17 @@ export function textScore(text, query) {
 // Every item has pop (0 to 30): local play counts or the provider's shelf order (higher is earlier).
 // Songs and albums have one src, artists have srcs[], playlists have src ('library' for the user's own) and songs[] (song ids).
 export function search(catalog, query, source) {
+  const parsed = parseSearchQuery(query);
   const ok = (it) => source === 'all' || (it.srcs ? it.srcs.includes(source) : it.src === source);
-  const queryWords = words(query);
-  if (!queryWords.length) return {top: null, songs: [], artists: [], albums: [], yours: [], others: [],
-    counts: {songs: 0, artists: 0, albums: 0, playlists: 0}};
+  const none = (lyricsUnavailable = false) => ({top: null, songs: [], artists: [], albums: [], yours: [], others: [],
+    counts: {songs: 0, artists: 0, albums: 0, playlists: 0}, lyricsUnavailable, parsed});
+  if (parsed.lyrics) return none(true);
+  const tags = parsed.fields;
+  const hasTags = tags.length > 0;
+  const queryWords = words(parsed.freeText);
+  if (!queryWords.length && !hasTags) return none();
+  const byFields = (kind, item) => matchesAllFields(kind, item, tags);
+  const browseAll = !queryWords.length;
   const multi = queryWords.length > 1;
   const contentWords = multi ? queryWords.filter(w => !STOP_WORDS.has(w)) : queryWords;
   const allStop = multi && !contentWords.length;
@@ -122,7 +131,8 @@ export function search(catalog, query, source) {
     .sort((a, b) => (b.score + b.pop) - (a.score + a.pop) || (b.pop || 0) - (a.pop || 0));
   const localExact = (name, src) => src === 'local' && normalize(name) === qNorm;
 
-  const songs = ranked(catalog.songs.filter(ok).map((s) => {
+  const songs = ranked(catalog.songs.filter(ok).filter((s) => byFields('song', s)).map((s) => {
+    if (browseAll) return {...s, kind: 'song', score: 1};
     const cover = coverOf([s.title, s.artist, s.album]);
     const whole = hasContains(s.title) || hasContains(s.artist) || hasContains(s.album);
     let score = 0;
@@ -151,9 +161,10 @@ export function search(catalog, query, source) {
   }));
   // Songs whose own title matches a non-stop-word query word (or the whole query) drive related artists and albums.
   const titleHit = (title) => qualifies(coverOf([title]), allStop) || hasContains(title);
-  const titleHits = songs.filter((s) => titleHit(s.title));
+  const titleHits = browseAll ? [] : songs.filter((s) => titleHit(s.title));
   const hitAlbums = new Set(titleHits.map((s) => s.album));
-  const artists = ranked(catalog.artists.filter(ok).map((a) => {
+  const artists = ranked(catalog.artists.filter(ok).filter((a) => byFields('artist', a)).map((a) => {
+    if (browseAll) return {...a, kind: 'artist', score: 1};
     const cover = coverOf([a.name]);
     const whole = hasContains(a.name);
     let score = 0;
@@ -172,7 +183,8 @@ export function search(catalog, query, source) {
     if (titleHits.some((s) => (s.artist || '').includes(a.name))) score = Math.max(score, R.artistBySong);
     return { ...a, kind: 'artist', score };
   }));
-  const albums = ranked(catalog.albums.filter(ok).map((al) => {
+  const albums = ranked(catalog.albums.filter(ok).filter((al) => byFields('album', al)).map((al) => {
+    if (browseAll) return {...al, kind: 'album', score: 1};
     const cover = coverOf([al.title, al.artist]);
     const whole = hasContains(al.title) || hasContains(al.artist);
     let score = 0;
@@ -196,7 +208,8 @@ export function search(catalog, query, source) {
   }));
   const hitIds = new Set(songs.map((s) => s.id));
   // The user's own playlists ignore the source filter; their hits only count songs that passed it.
-  const playlists = ranked(catalog.playlists.filter((p) => p.src === 'library' || ok(p)).map((p) => {
+  const playlists = ranked(catalog.playlists.filter((p) => p.src === 'library' || ok(p)).filter((p) => byFields('playlist', p)).map((p) => {
+    if (browseAll) return {...p, kind: 'playlist', hits: 0, score: 1};
     const hits = p.songs.filter((id) => hitIds.has(id)).length;
     const cover = coverOf([p.name]);
     const whole = hasContains(p.name);
@@ -223,7 +236,8 @@ export function search(catalog, query, source) {
   let top = null;
   all.forEach((x) => { if (!top || better(x, top)) top = x; });
   return { top, songs, artists, albums, yours, others,
-    counts: { songs: songs.length, artists: artists.length, albums: albums.length, playlists: playlists.length } };
+    counts: { songs: songs.length, artists: artists.length, albums: albums.length, playlists: playlists.length },
+    lyricsUnavailable: false, parsed };
 }
 
 // How many cards fit in one row: used for the Artists, Playlists and Albums rows on the All tab.

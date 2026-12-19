@@ -1,5 +1,6 @@
 import {homeOn} from '../appleBrowse.js';
 import {BROWSE_LINES} from '../logic/appleText.js';
+import {localGenres} from '../logic/searchDiscovery.js';
 import {fmtTotal, plural} from '../logic/util.js';
 import {Lib, artistName, song, songsOf, store, totalMs} from '../state.js';
 import {artHtml} from '../ui/art.js';
@@ -27,6 +28,8 @@ function localSections(h) {
  }
  const recent = store.recent.filter(id => song(id)).slice(0, shelfCols);
  if (recent.length) out.push('<section class="sec"><div class="sechead"><' + h + '>Jump back in</' + h + '><button class="linkbtn" data-act="go" data-route="library">Show library</button></div><div class="shelf" data-cols="' + shelfCols + '">' + recent.map(songCard).join('') + '</div></section>');
+ const genres = localGenres([...Lib.albums.values()]);
+ if (genres.length) out.push('<section class="sec findGenreSec" aria-labelledby="localGenreHeading"><div class="sechead"><' + h + ' id="localGenreHeading">Genres on this PC</' + h + '></div><div class="genrechips" role="group" aria-label="Browse local albums by genre">' + genres.map(g => '<button class="genrechip" data-act="findGenre" data-id="' + esc(g.name) + '" data-fk="genre-local-' + esc(g.key) + '" aria-label="Browse ' + esc(g.name) + ' in search">' + esc(g.name) + '<span>' + g.count + '</span></button>').join('') + '</div></section>');
  const added = [...Lib.albums.values()].sort((a, b) => String(b.added).localeCompare(String(a.added))).slice(0, shelfCols);
  if (added.length) out.push('<section class="sec"><div class="sechead"><' + h + '>Recently added</' + h + '></div><div class="shelf" data-cols="' + shelfCols + '">' + added.map(a => albumCard(a, artistName({artistId: a.artistId}) + ' · ' + yearOf(a))).join('') + '</div></section>');
  const top = [...Lib.artists.values()].sort((a, b) => (store.plays[b.id] || 0) - (store.plays[a.id] || 0)).slice(0, circleCols);

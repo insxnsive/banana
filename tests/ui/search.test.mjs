@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {installEnv} from './env.mjs';
 import {search,cardsPerRow,textScore} from '../../ui/js/logic/searchRanking.js';
+import {fieldTag,localGenres,parseSearchQuery,parseYearFilter,removeFieldTag,suggestions} from '../../ui/js/logic/searchDiscovery.js';
 
 const env=installEnv();
 const {resultsHtml,searchKeys} = await import('../../ui/js/views/search.js');

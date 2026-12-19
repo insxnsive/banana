@@ -28,7 +28,7 @@ use super::catalog::{
 use super::engine::{AppleEngine, EngineOut, HelperPort};
 use crate::art::{ArtKind, Held, MemoryArt};
 use banana_api::apple_json::{
-    self, AppleArtist, AppleSong, ArtworkTemplate, BrowseItem, BrowsePage, BrowseTrack,
+    self, AppleArtist, AppleSong, ArtworkTemplate, BrowseItem, BrowsePage, BrowseTrack, GenresPage,
     LibraryAlbumsPage, LibraryArtistsPage, LibraryPlaylistsPage, LibrarySong, LibrarySongsPage,
     RecommendationsPage, SearchPage, SongList, TrackPage,
 };
@@ -385,6 +385,8 @@ enum DetailTarget {
     CatalogArtist(String),
     /// One kind's shelf of a search page (`songs`, `artists`, `albums`, `playlists`). Never read on its own.
     SearchShelf(&'static str),
+    /// One catalog genre of the genres page. Opening it reads its most-played songs chart.
+    Genre(String),
 }
 
 impl DetailTarget {
@@ -396,6 +398,7 @@ impl DetailTarget {
             Self::LibraryArtist(_) | Self::CatalogArtist(_) => AppleBrowseView::ArtistAlbums,
             Self::RecommendationGroup(_) => AppleBrowseView::Recommendations,
             Self::SearchShelf(_) => AppleBrowseView::Search,
+            Self::Genre(_) => AppleBrowseView::Charts,
         }
     }
 
@@ -416,6 +419,7 @@ impl DetailTarget {
             Self::RecommendationGroup(_) => (ResourceNamespace::Catalog, ResourceKind::Shelf),
             Self::CatalogArtist(_) => (ResourceNamespace::Catalog, ResourceKind::Artist),
             Self::SearchShelf(_) => (ResourceNamespace::Catalog, ResourceKind::Shelf),
+            Self::Genre(_) => (ResourceNamespace::Catalog, ResourceKind::Genre),
         }
     }
 
@@ -443,6 +447,10 @@ enum BrowseCollectionKey {
     Tracks(DetailTarget),
     /// One catalog search, by its normalized term (trimmed, inner whitespace collapsed, lowercased).
     Search(String),
+    /// The storefront's catalog genres list.
+    Genres,
+    /// The storefront's most-played songs chart, optionally for one catalog genre id.
+    Charts(Option<String>),
 }
 
 /// The cache key of a search term: trimmed, inner whitespace collapsed to one space, lowercased. Apple's search is not
@@ -639,6 +647,7 @@ enum BrowseOutcome {
     LibraryPlaylists(LibraryPlaylistsPage),
     Tracks(TrackPage),
     Search(SearchPage),
+    Genres(GenresPage),
 }
 
 /// One in-flight or queued browse read. `waiters` are the coalesced inbound ids that all receive the page.
@@ -652,6 +661,7 @@ enum BrowsePending {
     LibraryPlaylists(Pending<LibraryPlaylistsPage>),
     Tracks(Pending<TrackPage>),
     Search(Pending<SearchPage>),
+    Genres(Pending<GenresPage>),
 }
 
 impl BrowsePending {
@@ -671,6 +681,7 @@ impl BrowsePending {
                 .map(|r| r.map(BrowseOutcome::LibraryPlaylists)),
             Self::Tracks(p) => p.try_result().map(|r| r.map(BrowseOutcome::Tracks)),
             Self::Search(p) => p.try_result().map(|r| r.map(BrowseOutcome::Search)),
+            Self::Genres(p) => p.try_result().map(|r| r.map(BrowseOutcome::Genres)),
         }
     }
 }
@@ -2724,6 +2735,11 @@ impl<P: HelperPort> Worker<P> {
             (AppleBrowseView::LibraryAlbums, None) => BrowseCollectionKey::LibraryAlbums,
             (AppleBrowseView::LibraryArtists, None) => BrowseCollectionKey::LibraryArtists,
             (AppleBrowseView::LibraryPlaylists, None) => BrowseCollectionKey::LibraryPlaylists,
+            (AppleBrowseView::Genres, None) => BrowseCollectionKey::Genres,
+            (AppleBrowseView::Charts, None) => BrowseCollectionKey::Charts(None),
+            (AppleBrowseView::Charts, Some(DetailTarget::Genre(id))) => {
+                BrowseCollectionKey::Charts(Some(id.clone()))
+            }
             (AppleBrowseView::Search, None) => match request.query.as_deref() {
                 Some(query) => BrowseCollectionKey::Search(search_key(query)),
                 None => {
@@ -3408,7 +3424,8 @@ impl<P: HelperPort> Worker<P> {
                 }
                 DetailTarget::RecommendationGroup(_)
                 | DetailTarget::CatalogArtist(_)
-                | DetailTarget::SearchShelf(_) => Err(CatalogError::InvalidRequest),
+                | DetailTarget::SearchShelf(_)
+                | DetailTarget::Genre(_) => Err(CatalogError::InvalidRequest),
             },
             BrowseCollectionKey::Search(term) => {
                 let storefront = self
@@ -3418,6 +3435,30 @@ impl<P: HelperPort> Worker<P> {
                 self.catalog
                     .search_catalog(storefront, term, limit)
                     .map(BrowsePending::Search)
+            }
+            BrowseCollectionKey::Genres => {
+                let storefront = self
+                    .storefront
+                    .as_ref()
+                    .ok_or(CatalogError::InvalidRequest)?;
+                self.catalog
+                    .genres(storefront, limit, offset, None)
+                    .map(BrowsePending::Genres)
+            }
+            BrowseCollectionKey::Charts(genre) => {
+                let storefront = self
+                    .storefront
+                    .as_ref()
+                    .ok_or(CatalogError::InvalidRequest)?;
+                let genre = match genre {
+                    Some(id) => {
+                        Some(SourceId::new(id.clone()).map_err(|_| CatalogError::InvalidRequest)?)
+                    }
+                    None => None,
+                };
+                self.catalog
+                    .charts(storefront, genre.as_ref(), limit, offset, None)
+                    .map(BrowsePending::Tracks)
             }
         }
     }
@@ -4355,6 +4396,21 @@ impl<P: HelperPort> Worker<P> {
                     ));
                 }
             }
+            BrowseOutcome::Genres(page) => {
+                for genre in page.genres.into_iter().take(MAX_APPLE_BROWSE_ROWS) {
+                    items.push(self.browse_card(
+                        job,
+                        art,
+                        DetailTarget::Genre(genre.id.as_str().to_owned()),
+                        genre.name.as_str(),
+                        None,
+                        None,
+                        None,
+                        None,
+                        false,
+                    ));
+                }
+            }
             BrowseOutcome::Search(page) => {
                 // Four shelves in a fixed order, each kind in Apple's relevance order; a kind with no results has no
                 // shelf. Covers are recorded in display order: songs, artists, albums, playlists.
@@ -4708,6 +4764,8 @@ fn browse_key_name(key: &BrowseCollectionKey) -> &'static str {
         BrowseCollectionKey::LibraryPlaylists => "library playlists",
         BrowseCollectionKey::Tracks(_) => "tracks",
         BrowseCollectionKey::Search(_) => "search",
+        BrowseCollectionKey::Genres => "genres",
+        BrowseCollectionKey::Charts(_) => "charts",
     }
 }
 
@@ -4726,6 +4784,8 @@ fn browse_limit(key: &BrowseCollectionKey) -> u8 {
         BrowseCollectionKey::LibraryPlaylists => apple_json::LIBRARY_PLAYLISTS_LIMIT.min(rows),
         BrowseCollectionKey::Tracks(_) => apple_json::TRACKS_DEFAULT_LIMIT.min(rows),
         BrowseCollectionKey::Search(_) => apple_json::SEARCH_LIMIT,
+        BrowseCollectionKey::Genres => apple_json::GENRES_LIMIT.min(rows),
+        BrowseCollectionKey::Charts(_) => apple_json::CHARTS_MAX_LIMIT.min(rows),
     }
 }
 
@@ -4856,6 +4916,7 @@ fn outcome_next_offset(outcome: &BrowseOutcome) -> Option<u32> {
         BrowseOutcome::LibraryArtists(page) => page.next_offset,
         BrowseOutcome::LibraryPlaylists(page) => page.next_offset,
         BrowseOutcome::Tracks(page) => page.next_offset,
+        BrowseOutcome::Genres(page) => page.next_offset,
         // A search is one page: no continuation.
         BrowseOutcome::Search(_) => None,
     }

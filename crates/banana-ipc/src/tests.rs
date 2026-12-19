@@ -1614,6 +1614,8 @@ fn apple_browse_payload_is_exact_and_bounded() {
         (AppleBrowseView::PlaylistTracks, "playlistTracks"),
         (AppleBrowseView::AlbumTracks, "albumTracks"),
         (AppleBrowseView::ArtistAlbums, "artistAlbums"),
+        (AppleBrowseView::Genres, "genres"),
+        (AppleBrowseView::Charts, "charts"),
     ] {
         assert_eq!(serde_json::to_value(view).unwrap(), json!(wire));
     }
@@ -1623,7 +1625,10 @@ fn apple_browse_payload_is_exact_and_bounded() {
         json!({"provider": "appleMusic", "namespace": "catalog", "kind": "album", "id": "d4"});
     let artist_ref =
         json!({"provider": "appleMusic", "namespace": "library", "kind": "artist", "id": "d8"});
-    // Recommendations accepts an optional shelf detail; library views refuse one.
+    let genre_ref =
+        json!({"provider": "appleMusic", "namespace": "catalog", "kind": "genre", "id": "d9"});
+    // Recommendations accepts an optional shelf detail; charts accept an optional catalog genre reference; library
+    // views refuse a detail.
     for payload in [
         json!({"view": "recommendations", "detail": shelf_ref, "refresh": false}),
         json!({"view": "recommendations", "cursor": "k3", "refresh": false}),
@@ -1633,6 +1638,9 @@ fn apple_browse_payload_is_exact_and_bounded() {
         json!({"view": "libraryAlbums", "refresh": false}),
         json!({"view": "libraryArtists", "refresh": false}),
         json!({"view": "libraryPlaylists", "refresh": false}),
+        json!({"view": "genres", "refresh": true}),
+        json!({"view": "charts", "refresh": false}),
+        json!({"view": "charts", "detail": genre_ref, "cursor": "k4", "refresh": false}),
     ] {
         assert!(
             decode(&browse_frame("ui", payload.clone()), Sender::Ui).is_ok(),
@@ -1666,6 +1674,14 @@ fn apple_browse_payload_is_exact_and_bounded() {
         ),
         (
             json!({"view": "libraryAlbums", "detail": album_ref, "refresh": false}),
+            IpcError::Schema,
+        ),
+        (
+            json!({"view": "genres", "detail": album_ref, "refresh": false}),
+            IpcError::Schema,
+        ),
+        (
+            json!({"view": "charts", "detail": album_ref, "refresh": false}),
             IpcError::Schema,
         ),
         (
@@ -2106,6 +2122,12 @@ fn apple_browse_search_requests_are_exact_and_bounded() {
     }))
     .unwrap();
     assert!(!old.search);
+    assert!(!old.genres);
+    assert!(!old.charts);
+    assert!(!AppleBrowseEnabled::NONE.is_enabled(AppleBrowseView::Genres));
+    assert!(!AppleBrowseEnabled::NONE.is_enabled(AppleBrowseView::Charts));
+    assert!(AppleBrowseEnabled::CONNECTED.is_enabled(AppleBrowseView::Genres));
+    assert!(AppleBrowseEnabled::CONNECTED.is_enabled(AppleBrowseView::Charts));
 }
 
 #[test]
@@ -2149,7 +2171,9 @@ fn apple_browse_outbound_messages_have_exact_json() {
                     "playlistTracks": true,
                     "albumTracks": true,
                     "artistAlbums": true,
-                    "search": true
+                    "search": true,
+                    "genres": true,
+                    "charts": true
                 }
             }
         })

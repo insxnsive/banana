@@ -41,7 +41,7 @@ export const RECOVERY_MAX_PAGES = 8;
 /* The host refuses a next page asked for within 250 ms of the last one (its Load more cooldown), so a page that nobody
    clicked for waits a little longer than that. */
 export const BROWSE_FOLLOW_MS = 350;
-export const HOME_FEEDS = ['recommendations', 'recent'];
+export const HOME_FEEDS = ['recommendations', 'recent', 'charts'];
 const ORDERED = ['playlistTracks', 'albumTracks', 'librarySongs', 'favorites'];
 /* Library sections and Liked quietly follow cursors until this many items are loaded; the user gets Load more beyond it. */
 export const LIBRARY_FIRST_TARGET = 100;
@@ -1084,8 +1084,8 @@ function leaveDeadRoutes() {
 
 /* The live region an entry settles on, when the page on screen is the one showing it; null for any other entry. */
 function pageRegion(entry) {
- if (route.name === 'search' && (entry.view === 'search' || isSidebar(entry))) return 'search';
- if (route.name === 'home' && HOME_FEEDS.includes(entry.key)) return 'home';
+ if (route.name === 'search' && (entry.view === 'search' || entry.view === 'genres' || isSidebar(entry))) return 'search';
+ if (route.name === 'home' && (HOME_FEEDS.includes(entry.key) || entry.key === 'genres')) return 'home';
  if (route.name === 'appleList' && route.id === entry.key) return entry.key;
  if (route.name === 'library') {
   const st = libState(route);
@@ -1398,6 +1398,11 @@ export function browseAct(act, el) {
   case 'appleOpen': {
    const it = x && x.item;
    if (cardOpenable(it)) openList(detailViewOf(it.ref), it.ref, it.title, it.subtitle, cardOrigin(x.entry, it), it.genre);
+   return true;
+  }
+  case 'appleGenreOpen': {
+   const it = x && x.item;
+   if (it && it.kind === 'card' && it.ref && it.ref.kind === 'genre' && viewOn('charts')) openList('charts', it.ref, it.title, BROWSE_LINES.mostPlayed);
    return true;
   }
   case 'applePlay': {

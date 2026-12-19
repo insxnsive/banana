@@ -47,6 +47,7 @@ const track = (n, extra = {}) => ({ identity: { catalog: 'c' + n }, libraryId: n
 const row = (n, extra = {}) => ({ kind: 'song', occurrenceKey: 'w1-1-' + n, position: n, track: track(n), availability: 'playable', ...extra });
 const card = (id, title = 'Album ' + id, extra = {}) => ({ kind: 'card', reference: ref('album', id), title, subtitle: 'Curator ' + id, trackCount: 12, ...extra });
 const plCard = (id, title = 'Playlist ' + id) => ({ kind: 'card', reference: ref('playlist', id, 'library'), title, subtitle: 'Made for you' });
+const genreCard = (id, title) => ({ kind: 'card', reference: ref('genre', id), title, subtitle: null, trackCount: null });
 const shelf = (id, title, items) => ({ kind: 'shelf', reference: ref('shelf', id), title, items });
 const page = (id, view, items, extra = {}) => onBridge({ op: 'appleBrowsePage', payload: { id, provider: 'appleMusic', generation: GEN, view, collection: { provider: 'appleMusic', key: 'k' + id, revision: 0 }, items, ...extra } });
 const failed = (id, view, code, extra = {}) => onBridge({ op: 'appleBrowseFailed', payload: { id, provider: 'appleMusic', generation: GEN, view, code, ...extra } });
@@ -103,6 +104,12 @@ test('the browse payload is exact and refuses shapes the host would refuse', () 
   assert.deepEqual(wire.browsePayload('recommendations'), { view: 'recommendations', refresh: false });
   assert.deepEqual(wire.browsePayload('albumTracks', ref('album', 'd4'), null, true), { view: 'albumTracks', detail: ref('album', 'd4'), refresh: true });
   assert.deepEqual(wire.browsePayload('recent', null, 'k3'), { view: 'recent', cursor: 'k3', refresh: false });
+  assert.deepEqual(wire.browsePayload('genres'), { view: 'genres', refresh: false });
+  assert.deepEqual(wire.browsePayload('charts'), { view: 'charts', refresh: false });
+  assert.deepEqual(wire.browsePayload('charts', ref('genre', 'g1'), null, true), { view: 'charts', detail: ref('genre', 'g1'), refresh: true });
+  assert.equal(wire.browsePayload('charts', ref('album', 'a1')), null, 'a chart detail must be a catalog genre reference');
+  assert.equal(wire.browsePayload('genres', ref('genre', 'g1')), null, 'genres are a plain page');
+  assert.equal(wire.cleanRef(ref('genre', 'g1')).kind, 'genre');
   assert.deepEqual(Object.keys(wire.browsePayload('playlistTracks', { ...ref('playlist', 'd7', 'library'), url: 'x' }, 'k1')), ['view', 'detail', 'cursor', 'refresh']);
   assert.deepEqual(wire.browsePayload('playlistTracks', { ...ref('playlist', 'd7', 'library'), url: 'x' }).detail, ref('playlist', 'd7', 'library'), 'extra fields never travel back');
   for (const bad of [
@@ -115,7 +122,7 @@ test('the browse payload is exact and refuses shapes the host would refuse', () 
 test('browse messages are kept only in their exact shape, bounded, with hostile text left as text', () => {
   assert.equal(wire.cleanBrowseState({ provider: 'appleMusic', generation: -1, enabled: ALL }), null);
   assert.equal(wire.cleanBrowseState({ provider: 'fixture', generation: 1, enabled: ALL }), null);
-  assert.deepEqual(wire.cleanBrowseState({ provider: 'appleMusic', generation: 2, enabled: { recent: true, recommendations: 'yes', extra: true } }).enabled, { recommendations: false, recent: true, librarySongs: false, libraryAlbums: false, libraryArtists: false, favorites: false, libraryPlaylists: false, playlistTracks: false, albumTracks: false, artistAlbums: false, search: false });
+  assert.deepEqual(wire.cleanBrowseState({ provider: 'appleMusic', generation: 2, enabled: { recent: true, recommendations: 'yes', extra: true } }).enabled, { recommendations: false, recent: true, librarySongs: false, libraryAlbums: false, libraryArtists: false, favorites: false, libraryPlaylists: false, playlistTracks: false, albumTracks: false, artistAlbums: false, search: false, genres: false, charts: false });
   const base = { id: 3, provider: 'appleMusic', generation: 2, view: 'recent', collection: { provider: 'appleMusic', key: 'c1', revision: 0 } };
   const p = wire.cleanBrowsePage({ ...base, items: [
     row(1), row(2, { availability: 'bogus' }), { ...row(3), track: { ...track(3), identity: { local: 'l.' + '0'.repeat(32) } } },
@@ -307,9 +314,9 @@ test('a Heavy Rotation group that is Top picks shows once; genres only come from
   const titles = h3s(view());
   assert.deepEqual(titles, ['Top picks for you', 'Heavy rotation', 'Jazz']);
   assert.equal(isHeavyRotation({ title: ' heavy ROTATION ' }), true);
-  // No shelf title is made up: every Apple shelf heading is one Apple sent, or one of the two fixed feed names.
+  // No Apple shelf title is made up: every Apple shelf heading is one Apple sent, or one of the fixed feed names.
   for (const t of titles) assert.ok([W.topPicks, W.recent, 'Heavy rotation', 'Jazz'].includes(t), t);
-  assert.doesNotMatch(view(), /Genre|Pop|Rock/);
+  assert.doesNotMatch(view().split('aria-labelledby="src-local"')[0], /Genre|Pop|Rock/, 'Apple shelves do not invent genre rows from playlist names');
 });
 
 test('empty shelves are left out, and an account with nothing at all says so once', () => {
@@ -1085,6 +1092,76 @@ test('an Apple album page takes its tint from the header cover once that picture
     assert.match(tint.style.background, /rgba\(200, ?40, ?40/);
     assert.notEqual(tint.style.background, placeholderTint);
   } finally { v.querySelectorAll = realAll; tintCache.delete(ART2); back(); }
+});
+
+const DISCOVERY = { ...ALL, charts: true, genres: true, libraryPlaylists: false };
+function connectDiscovery() {
+ setRoute({ name: 'home' });
+ status('unavailable');
+ status('connected');
+ GEN++;
+ env.take(); sentLog.length = 0;
+ bstate(GEN, DISCOVERY);
+ renderView({ keepFocus: true });
+ return { rec: lastId('recommendations'), recent: lastId('recent'), charts: lastId('charts'), genres: lastId('genres') };
+}
+
+test('Home shows the most-played chart shelf with See all and real genre chips that open a genre chart', () => {
+ const { rec, recent, charts, genres } = connectDiscovery();
+ assert.ok(charts && genres, 'the chart and genre reads are asked once');
+ assert.deepEqual(browses(), [{ view: 'recommendations', refresh: false }, { view: 'recent', refresh: false }, { view: 'charts', refresh: false }, { view: 'genres', refresh: false }]);
+ let html = view();
+ assert.match(html, /<h3 id="ashkcharts">Most played<\/h3>/, 'the chart shelf keeps its footprint while loading');
+ assert.match(html, /aria-labelledby="appleGenreHeading" aria-busy="true"/);
+ assert.equal((html.match(/class="genrechip skel"/g) || []).length, 6, 'genre chips have static loading placeholders');
+ page(rec, 'recommendations', []);
+ page(recent, 'recent', []);
+ page(charts, 'charts', [row(1), row(2)], { next_cursor: 'k9' });
+ html = view();
+ assert.deepEqual(h3s(html), ['Most played']);
+ assert.match(html, /aria-label="Play Song 1"/);
+ assert.match(html, /data-act="appleSeeAll"[^>]*data-fk="see:charts"[^>]*aria-label="See all most played"/);
+ page(genres, 'genres', [genreCard('g1', 'Pop'), genreCard('g2', 'Rock')]);
+ html = view();
+ assert.match(html, /data-act="appleGenreOpen" data-ai="a\d+" data-fk="genre:g1" aria-label="Browse most played Pop songs"/);
+ assert.match(html, /data-act="appleGenreOpen"[^>]*data-fk="genre:g2"[^>]*aria-label="Browse most played Rock songs"/);
+ // Choosing Pop opens an Apple music chart page for that genre reference and reads the genre chart.
+ const ai = /data-act="appleGenreOpen" data-ai="(a\d+)" data-fk="genre:g1"/.exec(html)[1];
+ browseAct('appleGenreOpen', { dataset: { ai } });
+ assert.equal(router.route.name, 'appleList');
+ assert.equal(router.route.view, 'charts');
+ assert.equal(router.route.title, 'Pop');
+ const chartId = lastId('charts');
+ assert.notEqual(chartId, charts);
+ assert.deepEqual(sentLog.find(([id]) => id === chartId)[1], { view: 'charts', detail: ref('genre', 'g1'), refresh: false });
+ renderView({ keepFocus: true });
+ page(chartId, 'charts', [row(7)], { detail: ref('genre', 'g1') });
+ html = view();
+ assert.match(html, /class="eyebrow">Apple Music chart<\/div><h1>Pop<\/h1>/);
+ assert.match(html, /Most played/);
+ assert.match(html, /aria-label="Play Song 7"/);
+});
+
+test('empty genre or chart lists are omitted instead of inventing shelves, and a genre failure stays scoped', () => {
+ let { rec, recent, charts, genres } = connectDiscovery();
+ page(rec, 'recommendations', []);
+ page(recent, 'recent', []);
+ page(charts, 'charts', []);
+ page(genres, 'genres', []);
+ let html = view();
+ assert.doesNotMatch(html, /Most played|appleGenreOpen|appleGenreHeading/);
+ assert.match(html, /No Apple Music recommendations yet\./);
+ // A failed genre read keeps Retry in the genre section and does not blank the rest of Home.
+ ({ rec, recent, charts, genres } = connectDiscovery());
+ page(rec, 'recommendations', []);
+ page(recent, 'recent', []);
+ page(charts, 'charts', [row(3)]);
+ failed(genres, 'genres', 'busy');
+ html = view();
+ assert.match(html, /aria-labelledby="appleGenreHeading"/);
+ assert.match(html, /Couldn&#39;t load genres\./);
+ assert.match(html, /data-act="browseRetry"/);
+ assert.match(html, /aria-label="Play Song 3"/);
 });
 
 test('leaving Apple Music ends every waiting timer and request', () => {

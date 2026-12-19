@@ -412,7 +412,9 @@
         "enabled": {
           "albumTracks": true,
           "artistAlbums": true,
+          "charts": true,
           "favorites": false,
+          "genres": true,
           "libraryAlbums": true,
           "libraryArtists": true,
           "libraryPlaylists": true,
@@ -432,7 +434,9 @@
         "enabled": {
           "albumTracks": false,
           "artistAlbums": false,
+          "charts": false,
           "favorites": false,
+          "genres": false,
           "libraryAlbums": false,
           "libraryArtists": false,
           "libraryPlaylists": false,

@@ -484,6 +484,28 @@ fn browse_data(request: &BrowseRequest, art: Art, artist_art: Art, shelves: usiz
                 {"id": "1003", "type": "songs", "attributes": {"name": format!("Shelf {id}"), "artistName": "Artist", "playParams": {"id": "1003", "kind": "song"}}}
             ]
         }),
+        BrowseRequest::Genres { .. } => json!({
+            "data": [
+                {"id": "14", "type": "genres", "attributes": {"name": "Pop"}},
+                {"id": "21", "type": "genres", "attributes": {"name": "Rock"}}
+            ]
+        }),
+        BrowseRequest::Charts { genre, .. } => {
+            let (id, title) = match genre.as_deref() {
+                Some("14") => ("501", "Pop Chart Song"),
+                Some("21") => ("502", "Rock Chart Song"),
+                _ => ("503", "Global Chart Song"),
+            };
+            let item = with_browse_art(
+                json!({"id": id, "type": "songs", "attributes": {
+                    "name": title, "artistName": "Chart Artist", "albumName": "Chart Album",
+                    "durationInMillis": 180_000, "playParams": {"id": id, "kind": "song"}
+                }}),
+                &format!("browse-{id}"),
+                art,
+            );
+            json!({"results": {"songs": [{"chart": "most-played", "data": [item]}]}})
+        }
         other => {
             let (kind, _, _) = browse_kind(other);
             panic!("the fake helper has no answer for {kind}");
@@ -3481,6 +3503,72 @@ fn a_browse_page_and_its_next_page_cross_the_worker_once_with_opaque_handles() {
             .map(|page| page.offset)
             .collect::<Vec<_>>(),
         [0, 25]
+    );
+}
+
+#[test]
+fn genres_cards_open_their_most_played_chart_and_a_global_chart_needs_no_detail() {
+    let mut rig = new_rig(&[]);
+    quick_browse(&mut rig);
+    let generation = sign_in_browse(&mut rig);
+
+    let out = rig.browse(1, req(AppleBrowseView::Genres));
+    let page = page_for(&out, 1).expect("genres page");
+    assert_eq!(page.1, generation);
+    assert_eq!(page.3.view, AppleBrowseView::Genres);
+    assert_eq!(page.4.len(), 2);
+    let AppleBrowseItem::Card(pop) = &page.4[0] else {
+        panic!("first genre card: {:?}", page.4[0]);
+    };
+    assert_eq!(pop.title, "Pop");
+    assert_eq!(pop.reference.namespace, ResourceNamespace::Catalog);
+    assert_eq!(pop.reference.kind, ResourceKind::Genre);
+    assert!(pop.reference.id.starts_with('d'));
+    assert_eq!(pop.subtitle, None);
+    assert_eq!(pop.art_key, None);
+    let AppleBrowseItem::Card(rock) = &page.4[1] else {
+        panic!("second genre card");
+    };
+    assert_eq!(rock.title, "Rock");
+
+    // Opening the Pop genre card reads the storefront chart for genre 14 through the opaque genre reference.
+    let mut chart_request = req(AppleBrowseView::Charts);
+    chart_request.detail = Some(pop.reference.clone());
+    let out = rig.browse(2, chart_request.clone());
+    let chart = page_for(&out, 2).expect("genre chart page");
+    assert_eq!(chart.3.view, AppleBrowseView::Charts);
+    assert_eq!(chart.3.detail.as_ref(), Some(&pop.reference));
+    let AppleBrowseItem::Song(row) = &chart.4[0] else {
+        panic!("chart song row");
+    };
+    assert_eq!(row.track.title.as_str(), "Pop Chart Song");
+    assert_eq!(row.availability, AppleRowAvailability::Playable);
+    assert_eq!(
+        rig.browse_sent(),
+        [("genres".to_string(), 20, 0), ("charts".to_string(), 25, 0),]
+    );
+
+    // The global chart has no detail and reads the most-played chart without a genre.
+    let out = rig.browse(3, req(AppleBrowseView::Charts));
+    let global = page_for(&out, 3).expect("global chart page");
+    assert_eq!(global.3.detail, None);
+    let AppleBrowseItem::Song(row) = &global.4[0] else {
+        panic!("global chart song row");
+    };
+    assert_eq!(row.track.title.as_str(), "Global Chart Song");
+    assert_eq!(rig.browse_sent()[2], ("charts".to_string(), 25, 0));
+
+    // A chart request naming an album handle instead of a genre handle is refused as invalid.
+    let mut bad = req(AppleBrowseView::Charts);
+    bad.detail = Some(detail_ref(
+        ResourceNamespace::Catalog,
+        ResourceKind::Album,
+        "d1",
+    ));
+    let out = rig.browse(4, bad);
+    assert_eq!(
+        failure_for(&out, 4).expect("invalid chart detail").4,
+        AppleBrowseFailure::InvalidRequest
     );
 }
 

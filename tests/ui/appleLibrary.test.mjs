@@ -44,7 +44,7 @@ window.banana.appleBrowse = payload => { const id = ++nextId; env.calls.push(['a
 const browses = () => env.calls.filter(c => c[0] === 'appleBrowse').map(c => c[1]);
 const lastId = v => { for (let i = sentLog.length - 1; i >= 0; i--) if (sentLog[i][1].view === v) return sentLog[i][0]; return null; };
 
-const ALL = { recommendations: true, recent: true, librarySongs: true, favorites: false, libraryPlaylists: true, libraryAlbums: false, libraryArtists: false, playlistTracks: true, albumTracks: true, artistAlbums: false, search: false };
+const ALL = { recommendations: true, recent: true, librarySongs: true, favorites: false, libraryPlaylists: true, libraryAlbums: false, libraryArtists: false, playlistTracks: true, albumTracks: true, artistAlbums: false, search: false, genres: false, charts: false };
 let GEN = 10;
 const status = (state, extra = {}) => onBridge({ op: 'appleStatus', payload: { state, ...extra } });
 const bstate = (generation = GEN, enabled = ALL) => onBridge({ op: 'appleBrowseState', payload: { provider: 'appleMusic', generation, enabled } });
@@ -135,7 +135,7 @@ function openHome(recItems, recentItems = []) {
 // ---------- pure rules and the page wire ----------
 
 test('library views, sections and references are cleaned and gated; Favorites states are explicit', () => {
- assert.deepEqual(wire.BROWSE_VIEWS, ['recommendations', 'recent', 'librarySongs', 'libraryAlbums', 'libraryArtists', 'favorites', 'libraryPlaylists', 'playlistTracks', 'albumTracks', 'artistAlbums', 'search']);
+ assert.deepEqual(wire.BROWSE_VIEWS, ['recommendations', 'recent', 'librarySongs', 'libraryAlbums', 'libraryArtists', 'favorites', 'libraryPlaylists', 'playlistTracks', 'albumTracks', 'artistAlbums', 'search', 'genres', 'charts']);
  assert.ok(wire.REF_KINDS.includes('artist'), 'artist cards can carry a typed reference');
  assert.deepEqual(wire.browsePayload('librarySongs'), { view: 'librarySongs', refresh: false });
  assert.deepEqual(wire.browsePayload('libraryPlaylists', null, 'k2'), { view: 'libraryPlaylists', cursor: 'k2', refresh: false });

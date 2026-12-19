@@ -45,7 +45,7 @@ const artOf = it => artHtml(coverOf(it));
 /* An Apple browse song gets the shared heart when it can be liked in Banana: Apple catalog songs, never uploads. */
 const songHeart = (it, extra = '') => it && it.kind === 'song' && it.sid && likeableSong(song(it.sid)) ? heartBtn(it.sid, extra) : '';
 export function appleCard(it, entry, fk) {
- if (it.kind === 'card' && it.ref.kind === 'artist') return '';
+ if (it.kind === 'card' && (it.ref.kind === 'artist' || it.ref.kind === 'genre')) return '';
  const t = esc(it.kind === 'song' ? it.track.title : it.title), sub = esc(subOf(it));
  const x = reg({item: it, entry});
  const more = '<button class="cardmore" data-act="appleMore" data-ai="' + x + '" data-fk="' + fk + ':m" aria-haspopup="menu" aria-expanded="false" aria-label="More options for ' + t + '">' + icon('more') + '</button>';
@@ -181,6 +181,15 @@ export function homeShelves() {
   const fallback = groups.find(isHistory);
   if (fallback) addGroup(fallback, 'rp', W.recent);
  }
+ const charts = viewOn('charts') ? colOf('charts') : null;
+ if (charts && charts.state === 'done') {
+  const items = charts.items.filter(supported);
+  if (items.length) {
+   const more = items.length > Math.min(items.length, shelfCols) || charts.cursor !== null;
+   const see = more ? {view: 'charts', ref: null, title: W.mostPlayed, label: 'most played', key: 'charts'} : null;
+   out.push({key: 'charts', title: W.mostPlayed, items, entry: charts, see});
+  }
+ }
  if (heavy) addGroup(heavy, 'hr', heavy.title);
  let more = 0;
  for (const g of groups) {
@@ -192,6 +201,29 @@ export function homeShelves() {
 }
 
 const appleLockup = '<h2 id="src-apple" class="applelock" aria-label="Apple Music"><svg class="applemark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + APPLE_FRUIT + '</svg><span class="amword" aria-hidden="true">music</span></h2>';
+
+/* Real Apple catalog genres as browse chips. Clicking one opens its most-played songs chart; when the host does not
+   advertise both reads, or Apple returns no genres, the section is omitted rather than drawn empty. */
+export function appleGenreBrowseHtml(tag = 'h3', scope = 'home') {
+ if (!viewOn('genres') || !viewOn('charts')) return '';
+ const entry = colOf('genres') || ensureCol('genres');
+ if (!entry) return '';
+ const id = scope === 'search' ? 'searchGenreHeading' : 'appleGenreHeading';
+ const label = scope === 'search' ? 'Apple Music genres' : W.genres;
+ const head = '<div class="sechead"><' + tag + ' id="' + id + '">' + esc(label) + '</' + tag + '></div>';
+ if (entry.state === 'loading' || entry.state === 'idle') {
+  const skel = Array.from({length: 6}, () => '<span class="genrechip skel" aria-hidden="true"></span>').join('');
+  return '<section class="sec genredisc" aria-labelledby="' + id + '" aria-busy="true">' + head + '<div class="genrechips" aria-hidden="true">' + skel + '</div></section>';
+ }
+ if (entry.state === 'failed') return '<section class="sec genredisc" aria-labelledby="' + id + '">' + head + failureHtml([entry], W.genresFailed) + '</section>';
+ const cards = entry.items.filter(it => it.kind === 'card' && it.ref && it.ref.kind === 'genre');
+ if (!cards.length) return '';
+ const chips = cards.map(it => {
+  const x = reg({item: it, entry});
+  return '<button class="genrechip" data-act="appleGenreOpen" data-ai="' + x + '" data-fk="genre:' + esc(it.ref.id) + '" aria-label="Browse most played ' + esc(it.title) + ' songs">' + esc(it.title) + '</button>';
+ }).join('');
+ return '<section class="sec genredisc" aria-labelledby="' + id + '">' + head + '<div class="genrechips" role="group" aria-label="' + esc(label) + '">' + chips + '</div></section>';
+}
 
 /* The Apple Music section of a connected Home. Feeds load on their own: a finished feed shows while the other still loads. */
 export function appleHomeHtml() {
@@ -217,9 +249,12 @@ export function appleHomeHtml() {
  };
  slot('recommendations', 'tp', W.topPicks);
  slot('recent', 'rp', W.recent);
- for (const s of shelves) if (s.key !== 'tp' && s.key !== 'rp') body += shelfHtml(n++, s.key, s.title, s.items, s.entry, s.see);
+ slot('charts', 'charts', W.mostPlayed);
+ for (const s of shelves) if (s.key !== 'tp' && s.key !== 'rp' && s.key !== 'charts') body += shelfHtml(n++, s.key, s.title, s.items, s.entry, s.see);
+ const genreBrowse = appleGenreBrowseHtml('h3', 'home');
+ body += genreBrowse;
  if (loading.length) announceLoading('home');
- if (!shelves.length && !loading.length && !failed.length) body += '<p class="scmsg">' + esc(W.allEmpty) + '</p>';
+ if (!shelves.length && !loading.length && !failed.length && !genreBrowse) body += '<p class="scmsg">' + esc(W.allEmpty) + '</p>';
  return '<section class="src applesrc" aria-labelledby="src-apple"' + (loading.length ? ' aria-busy="true"' : '') + '><div class="srchead">' + appleLockup + '</div>' + body + '</section>';
 }
 
@@ -309,10 +344,10 @@ export function viewAppleList(r) {
  setTint(isCollection ? headTint(r) : null);
  const entry = ensureCol(r.view, r.ref);
  const title = r.title || W.section;
- const eyebrow = r.ref && r.ref.kind === 'album' ? 'Apple Music album' : r.ref && r.ref.kind === 'playlist' ? 'Apple Music playlist' : r.ref && r.ref.kind === 'artist' ? 'Apple Music artist' : 'Apple Music';
+ const eyebrow = r.view === 'charts' ? 'Apple Music chart' : r.ref && r.ref.kind === 'album' ? 'Apple Music album' : r.ref && r.ref.kind === 'playlist' ? 'Apple Music playlist' : r.ref && r.ref.kind === 'artist' ? 'Apple Music artist' : 'Apple Music';
  if (!entry) return '<div class="pagehead"><div><div class="eyebrow">' + esc(eyebrow) + '</div><h1>' + esc(title) + '</h1></div></div><div class="empty"><p>' + esc(W.gone) + '</p></div>';
  const allSongs = entry.items.length > 0 && entry.items.every(it => it.kind === 'song');
- const tracks = isTracksView(r.view) || (!isAlbums && allSongs);
+ const tracks = isTracksView(r.view) || r.view === 'charts' || (!isAlbums && allSongs);
  const loaded = entry.state === 'done';
  const playable = loaded && entry.items.some(it => it.kind === 'song' && it.availability === 'playable');
  let html = '';

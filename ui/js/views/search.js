@@ -1,6 +1,7 @@
 import {A, L, live, send} from '../host.js';
 import {fmt, plural} from '../logic/util.js';
 import {cardsPerRow, normalize, search} from '../logic/searchRanking.js';
+import {FIELD_TAGS, fieldTag, localGenres, parseSearchQuery, removeFieldTag, suggestions} from '../logic/searchDiscovery.js';
 import {sources} from '../logic/searchSources.js';
 import {go, route, setRoute} from '../router.js';
 import {Lib, albumTitle, artistName, artistSongs, song, store} from '../state.js';
@@ -15,11 +16,18 @@ import {looksLikeSoundCloud, linkPanel, resetLink} from '../soundcloud.js';
 import {AB, actCollection, colOf, openList, reg, requestCatalog, viewOn} from '../appleBrowse.js';
 import {clipQuery} from '../logic/appleWire.js';
 import {appleArtistOf, ensureAppleArtist} from '../appleArtist.js';
-import {appleSearch, appleSearchHtml} from '../apple.js';
+import {appleConnected, appleSearch, appleSearchHtml} from '../apple.js';
+import {appleGenreBrowseHtml} from './appleBrowse.js';
 
 const tabs = ['all','songs','artists','playlists','albums'];
 const cap = s => s[0].toUpperCase() + s.slice(1);
 const sourceName = id => sources.find(x => x.id === id)?.name || 'All sources';
+/* Apple and the local engine only receive the ordinary text of a field-tag query; `lyrics:` is unavailable. */
+function searchText(q) {
+ const p = parseSearchQuery(q);
+ if (p.lyrics) return '';
+ return p.freeText;
+}
 const logo = id => {
  const s = sources.find(x => x.id === id);
  return s ? `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="${s.logo}"/></svg>` : '';
@@ -48,17 +56,27 @@ function catalog(q) {
  if (L.term === q) for (const id of L.results || []) ids.add(id);
  const popularity = new Map();
  const songs = [], albums = [], artists = [], playlists = [];
+ const genresOf = songIds => [...new Set((songIds || []).map(id => { const s = song(id); const al = s && Lib.albums.get(s.albumId); return al && typeof al.genre === 'string' ? al.genre.trim() : ''; }).filter(Boolean))];
+ const artistGenres = new Map();
+ for (const al of Lib.albums.values()) {
+  if (!al.artistId || typeof al.genre !== 'string' || !al.genre.trim()) continue;
+  if (!artistGenres.has(al.artistId)) artistGenres.set(al.artistId, new Set());
+  artistGenres.get(al.artistId).add(al.genre.trim());
+ }
  for (const id of ids) {
   const s = song(id);
   if (!s || s.apple || s.sc || s.service) continue;
   const pop = Math.min(30, Math.max(0, Number(store.songPlays[id]) || 0));
+  const al = Lib.albums.get(s.albumId);
   for (const k of ['artist:'+s.artistId,'album:'+s.albumId]) popularity.set(k, Math.max(popularity.get(k)||0,pop));
-  songs.push({id, title:s.title, artist:artistName(s), album:albumTitle(s), time:fmt(s.durationMs), src:'local', pop});
+  songs.push({id, title:s.title, artist:artistName(s), album:albumTitle(s), time:fmt(s.durationMs), src:'local', pop,
+   genre:al && typeof al.genre === 'string' ? al.genre.trim() : '', year:al ? yearOf(al) : ''});
  }
  for (const a of Lib.albums.values()) albums.push({...a, artist:artistName(a), year:yearOf(a), src:'local', pop:popularity.get('album:'+a.id)||0});
- for (const a of Lib.artists.values()) artists.push({...a, srcs:['local'], pop:popularity.get('artist:'+a.id)||0});
- for (const p of Lib.playlists.values()) playlists.push({...p, name:p.title, songs:p.songIds, total:p.songIds.length, src:'library', pop:6});
+ for (const a of Lib.artists.values()) artists.push({...a, srcs:['local'], pop:popularity.get('artist:'+a.id)||0, genres:[...(artistGenres.get(a.id) || [])]});
+ for (const p of Lib.playlists.values()) playlists.push({...p, name:p.title, songs:p.songIds, total:p.songIds.length, genres:genresOf(p.songIds), src:'library', pop:6});
  const data = {songs, albums, artists, playlists};
+ const appleTerm = clipQuery(searchText(q));
  if (!allowsApple() || !viewOn('search')) return data;
  const localArtists = new Map(artists.map(x=>[normalize(x.name),x]));
  const seen = new Set();
@@ -82,11 +100,11 @@ function catalog(q) {
     localArtists.delete(key);
     Object.assign(local,artist,{localId:local.id,srcs:['apple','local'],pop:Math.max(pop,local.pop)});
    } else artists.push(artist);
-  } else if (kind === 'album') albums.push({...base,title:it.title,artist:it.subtitle || '',year:it.year || ''});
-  else if (kind === 'playlist') playlists.push({...base,name:it.title,owner:it.subtitle || 'Apple Music',total:it.trackCount,songs:[],src:mine?'library':'apple',pop:mine?6:pop});
+  } else if (kind === 'album') albums.push({...base,title:it.title,artist:it.subtitle || '',year:it.year || '',genre:it.genre || ''});
+  else if (kind === 'playlist') playlists.push({...base,name:it.title,owner:it.subtitle || 'Apple Music',total:it.trackCount,songs:[],genre:it.genre || '',src:mine?'library':'apple',pop:mine?6:pop});
  }
  for (const item of colOf('libraryPlaylists')?.items || []) if (item.ref?.kind==='playlist') add(item,0,true);
- for (const shelf of colOf('search')?.items || []) shelf.items.forEach((item,i)=>add(item,i));
+ if (appleTerm) for (const shelf of colOf('search')?.items || []) shelf.items.forEach((item,i)=>add(item,i));
  return data;
 }
 
@@ -105,21 +123,23 @@ export function selectSource(id) {
  $('.find [data-act=findSource]')?.focus();
 }
 function scheduleCatalog(q) {
- if (!allowsApple()) return cancelCatalog();
- const term = clipQuery(q.slice(0,256));
+ const term = clipQuery(searchText(q));
+ if (!allowsApple() || !term) return cancelCatalog();
  if (pendingTerm===term && viewOn('search')) return;
  cancelCatalog();
  if (!viewOn('search') || !term || looksLikeSoundCloud(q) || colOf('search')?.query===term) return;
  pendingTerm=term;
  catalogTimer=setTimeout(()=>{
   pendingTerm='';
-  if (allowsApple() && viewOn('search') && route.name==='search' && clipQuery(route.q.slice(0,256))===term) requestCatalog(term);
+  if (allowsApple() && viewOn('search') && route.name==='search' && clipQuery(searchText(route.q))===term) requestCatalog(term);
  },250);
 }
 function catalogStatus(q) {
+ const term = clipQuery(searchText(q));
+ if (!term) return '';
  const entry = colOf('search');
  if (pendingTerm || entry?.state==='loading') return '<p class="scmsg" role="status">Searching Apple Music…</p>';
- if (entry?.query!==clipQuery(q.slice(0,256)) || entry.state!=='failed' || ['stale','invalidRequest'].includes(entry.error)) return '';
+ if (entry?.query!==term || entry.state!=='failed' || ['stale','invalidRequest'].includes(entry.error)) return '';
  if (['expired','notConnected','unavailable'].includes(entry.error)) return '<p class="scmsg">Apple Music is disconnected. <button data-act="appleSettings">Open Settings</button></p>';
  return '<p class="scmsg" role="status">Could not reach Apple Music. <button data-act="findRetry">Retry</button></p>';
 }
@@ -184,14 +204,38 @@ function rows(list, full) {
    ${acts ? '<span class="findacts">' + acts + '</span>' : ''}</div>`;
  }).join('') + '</div>';
 }
+function suggestionsHtml(list) {
+ if (!list.length) return '';
+ return '<div class="findSuggestBar" role="group" aria-label="Search suggestions"><span class="findSuggestLabel">Suggestions</span>' +
+  list.map((s,i) => '<button class="findSuggest" data-act="findSuggest" data-id="' + esc(s.query) + '" data-kind="' + esc(s.kind) + '" data-fk="find-suggest-' + i + '"><span>' + esc(cap(s.kind)) + '</span>' + esc(s.label) + '</button>').join('') + '</div>';
+}
+function activeFiltersHtml(parsed) {
+ if (!parsed.tags.length) return '';
+ return '<div class="findActiveTags" role="group" aria-label="Active field filters"><span class="findFieldLabel">Filtering by</span>' +
+  parsed.tags.map((t,i) => '<button class="findTagChip" data-act="findRemoveFilter" data-id="' + i + '" data-fk="find-tag-' + i + '" aria-label="Remove ' + esc(t.field) + ' filter ' + esc(t.value) + '">' + esc(t.field) + ': ' + esc(t.value) + ' ' + icon('x', 2) + '</button>').join('') + '</div>';
+}
+function fieldHelpHtml() {
+ return '<div class="findFieldHelp"><span class="findFieldLabel">Field filters</span>' +
+  FIELD_TAGS.map(t => '<button class="findFieldChip" data-act="findFieldTag" data-id="' + t.field + '" data-fk="find-field-' + t.field + '" title="' + esc(t.example) + '">' + t.field + ':</button>').join('') +
+  '<span class="findLyricsNote">Lyrics search unavailable: no lyrics source connected.</span>' +
+  (appleConnected() && allowsApple() ? '<span class="findFieldNote">Apple Music songs carry no genre or year, so genre: and year: filters hide them.</span>' : '') + '</div>';
+}
+function localGenreHtml() {
+ const genres = localGenres([...Lib.albums.values()]);
+ if (!genres.length) return '';
+ const chips = genres.map(g => '<button class="genrechip" data-act="findGenre" data-id="' + esc(g.name) + '" data-fk="genre-search-' + esc(g.key) + '" aria-label="Browse ' + esc(g.name) + ' in search">' + esc(g.name) + '<span>' + g.count + '</span></button>').join('');
+ return '<section class="findGenreSec" aria-labelledby="findGenreHeading"><div class="findGenreHead"><h2 id="findGenreHeading">Browse by genre on this PC</h2></div><div class="genrechips" role="group" aria-label="Browse on this PC genres">' + chips + '</div></section>';
+}
 export function resultsHtml(q, data, cols, filter='all', selected='all', status='') {
+ const parsed = parseSearchQuery(q);
  const r = search(data,q,filter);
  const {top,counts} = r;
  const active = counts[selected] ? selected : 'all';
  if (selected===tab && active!==selected) tab=active;
  ctxs.set('search',{key:'search',ids:r.songs.map(x=>x.id),src:null});
  const chips = tabs.map(t => `<button role="tab" data-act="findTab" data-fk="tab-${t}" data-tab="${t}" aria-selected="${active===t}" tabindex="${active===t?0:-1}" ${counts[t]===0?'disabled':''}>${cap(t)}${t==='all'?'':'<span>'+counts[t]+'</span>'}</button>`).join('');
- const header = `<h1>Results for “${esc(q)}”</h1><div class="findFilters"><div role="tablist" aria-label="Result types">${chips}</div>
+ const suggestionList = parsed.lyrics || parsed.fields.length ? [] : suggestions(data, q, 5, filter);
+ const header = `<h1>Results for “${esc(q)}”</h1>${suggestionsHtml(suggestionList)}${activeFiltersHtml(parsed)}${fieldHelpHtml()}<div class="findFilters"><div role="tablist" aria-label="Result types">${chips}</div>
  <button data-act="findSource" data-fk="findSource" aria-haspopup="menu" aria-expanded="false">${sourceName(filter)}${filter==='all'?sources.map(s=>logo(s.id)).join(''):logo(filter)}⌄</button></div>`;
  const all = active === 'all';
  function section(t, items, title=cap(t)) {
@@ -202,7 +246,8 @@ export function resultsHtml(q, data, cols, filter='all', selected='all', status=
   return '<section>'+heading+(t==='songs' ? rows(list,!all) : `<div class="findGrid" data-cols="${cols}">${list.map(x=>card(x)).join('')}</div>`)+'</section>';
  }
  let body;
- if (!top) body = status || `<div class="findEmpty"><h2>No results for “${esc(q)}”</h2>${filter==='all'?'Check the spelling, or try fewer words.':'Nothing from '+sourceName(filter)+'. Try All sources.'}</div>`;
+ if (r.lyricsUnavailable) body = '<div class="findEmpty findLyricsUnavailable"><h2>Lyrics search isn\'t available yet</h2><p>No lyrics source is connected, so Banana can\'t search lyric text. Remove the <b>lyrics:</b> filter to search titles, artists, albums and genres.</p></div>';
+ else if (!top) body = status || `<div class="findEmpty"><h2>No results for “${esc(q)}”</h2>${filter==='all'?'Check the spelling, or try fewer words.':'Nothing from '+sourceName(filter)+'. Try All sources.'}</div>`;
  else if (all) body = `<div class="findPair"><section><div class="findHeading"><h2>Top result</h2></div>${card(top,true)}</section>${section('songs',r.songs)}</div>`
   + section('artists',r.artists) + section('playlists',[...r.yours,...r.others]) + section('albums',r.albums);
  else body = active==='playlists' ? section(active,r.yours,'Your playlists')+section(active,r.others,'From your services') : section(active,r[active]);
@@ -214,7 +259,7 @@ export function viewSearch(query) {
  const q = query.trim();
  if (last !== q) { tab='all'; last=q; }
  scheduleCatalog(q);
- if (!q) return '<div class="find">' + recentHtml() + '</div>';
+ if (!q) return '<div class="find">' + recentHtml() + localGenreHtml() + appleGenreBrowseHtml('h2','search') + '</div>';
  if (looksLikeSoundCloud(q)) return linkPanel(q);
  const status = allowsApple() ? (viewOn('search') ? catalogStatus(q) : appleSearchHtml(q)) : '';
  return resultsHtml(q,catalog(q),searchCols(),source,tab,status);
@@ -234,17 +279,37 @@ function focusRecentAfterRemove(index) {
  else $('#q').focus();
 }
 export function searchKeys(e) {
- if (e.target?.dataset?.act !== 'findTab' || !['ArrowRight','ArrowLeft','Home','End'].includes(e.key)) return false;
+ const key = e.key, t = e.target;
+ if (t?.id === 'q' && key === 'ArrowDown') {
+  const first = $('.find [data-act="findSuggest"]');
+  if (first) { e.preventDefault(); if (typeof first.focus === 'function') first.focus(); return true; }
+ }
+ if (t?.dataset?.act === 'findSuggest' && ['ArrowDown','ArrowUp','Home','End','Escape'].includes(key)) {
+  const list = $$('.find [data-act="findSuggest"]');
+  const i = list.indexOf(t);
+  if (i >= 0) {
+   e.preventDefault();
+   if (key === 'Escape') { const q = $('#q'); if (q && typeof q.focus === 'function') q.focus(); return true; }
+   const n = key === 'Home' ? 0 : key === 'End' ? list.length - 1 : (i + (key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+   if (typeof list[n].focus === 'function') list[n].focus();
+   return true;
+  }
+ }
+ if (t?.dataset?.act !== 'findTab' || !['ArrowRight','ArrowLeft','Home','End'].includes(key)) return false;
  const enabled = [...document.querySelectorAll('.find [role=tab]:enabled')];
- if (!enabled.includes(e.target)) return false;
+ if (!enabled.includes(t)) return false;
  e.preventDefault();
- const i = enabled.indexOf(e.target);
- selectTab(enabled[e.key==='Home'?0:e.key==='End'?enabled.length-1:(i+(e.key==='ArrowRight'?1:-1)+enabled.length)%enabled.length].dataset.tab);
+ const i = enabled.indexOf(t);
+ selectTab(enabled[key==='Home'?0:key==='End'?enabled.length-1:(i+(key==='ArrowRight'?1:-1)+enabled.length)%enabled.length].dataset.tab);
  return true;
 }
 export function searchAction(act,b) {
  switch (act) {
-  case 'findRetry': if (allowsApple() && viewOn('search')) requestCatalog(clipQuery(route.q.slice(0,256)),true); break;
+  case 'findRetry': {
+   const term = clipQuery(searchText(route.q || ''));
+   if (allowsApple() && viewOn('search') && term) requestCatalog(term,true);
+   break;
+  }
   case 'findOpen': case 'findPlay': {
    const item = AB.reg.get(b.dataset.ai);
    if (!allowsApple() || !item || !viewOn('search')) break;
@@ -282,6 +347,34 @@ export function searchAction(act,b) {
    if (route.name === 'search' && !route.q) renderView({keepFocus:true});
    $('#q').focus();
    break;
+  case 'findSuggest':
+   $('#q').value = b.dataset.id || '';
+   onSearchInput($('#q').value);
+   $('#q').focus();
+   break;
+  case 'findGenre': {
+   const tag = fieldTag('genre', b.dataset.id || '');
+   $('#q').value = tag;
+   onSearchInput(tag);
+   $('#q').focus();
+   break;
+  }
+  case 'findFieldTag': {
+   const input = $('#q'), field = b.dataset.id || '', value = input.value || '';
+   input.value = value && !/\s$/.test(value) ? value + ' ' + field + ':' : value + field + ':';
+   input.focus();
+   if (route.name === 'search') onSearchInput(input.value);
+   break;
+  }
+  case 'findRemoveFilter': {
+   const input = $('#q');
+   const raw = input && input.value !== undefined ? input.value : (route.name === 'search' ? route.q : '');
+   const next = removeFieldTag(raw, Number(b.dataset.id));
+   if (input) input.value = next;
+   onSearchInput(next);
+   if (input && typeof input.focus === 'function') input.focus();
+   break;
+  }
   case 'findTab': selectTab(b.dataset.tab); break;
   case 'findSource':
    openMenu(b,['all',...sources.map(s=>s.id)].map(id=>({id,label:sourceName(id)+(['soundcloud','spotify'].includes(id) || (id==='apple' && !viewOn('search')) ? ' (disconnected)' : ''),icon:logo(id),checked:id===source})),{align:'right',onPick:selectSource});
@@ -291,9 +384,11 @@ export function searchAction(act,b) {
  return true;
 }
 export function onSearchInput(v) {
- const q = v.trim();
- $('#qk').hidden = !!v;
- $('#qClear').hidden = !v;
+ const raw = String(v ?? ''), q = raw.trim();
+ const parsed = parseSearchQuery(q);
+ const text = parsed.lyrics ? '' : parsed.freeText;
+ $('#qk').hidden = !!raw;
+ $('#qClear').hidden = !raw;
  clearTimeout(searchTimer);
  clearTimeout(rememberTimer);
  resetLink();
@@ -307,10 +402,10 @@ export function onSearchInput(v) {
   const version=sourceVersion;
   if (live) searchTimer=setTimeout(()=>{
    if (route.name!=='search' || route.q!==q) return;
-   let term=q.slice(0,256);
+   let term=text.slice(0,256);
    while (new TextEncoder().encode(term).length>256) term=term.slice(0,-1);
-   L.query=send('search',{query:term});
-   if (version===sourceVersion && allowsApple() && !viewOn('search')) appleSearch(q);
+   L.query=term ? send('search',{query:term}) : null;
+   if (version===sourceVersion && allowsApple() && !viewOn('search') && text) appleSearch(text);
   },140);
  }
  if (route.name==='search') {

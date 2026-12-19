@@ -211,11 +211,11 @@ export function cleanArtistFailed(p) {
    Song rows and cards may carry artKey, an opaque handle of the same form as the others. It names a cover the host may send
    later; it is never a URL. No URL, raw body, token or API path crosses here. Handles are short opaque strings the page only
    echoes back. */
-export const BROWSE_VIEWS = ['recommendations', 'recent', 'librarySongs', 'libraryAlbums', 'libraryArtists', 'favorites', 'libraryPlaylists', 'playlistTracks', 'albumTracks', 'artistAlbums', 'search'];
+export const BROWSE_VIEWS = ['recommendations', 'recent', 'librarySongs', 'libraryAlbums', 'libraryArtists', 'favorites', 'libraryPlaylists', 'playlistTracks', 'albumTracks', 'artistAlbums', 'search', 'genres', 'charts'];
 export const BROWSE_FAILURES = ['timeout', 'busy', 'offline', 'forbidden', 'expired', 'malformed', 'notConnected', 'notFound', 'invalidRequest', 'stale', 'unavailable', 'favoritesUnavailable'];
 export const ROW_AVAILABILITY = ['playable', 'unavailable', 'uploadOnly'];
 export const REF_NAMESPACES = ['catalog', 'library'];
-export const REF_KINDS = ['album', 'playlist', 'artist', 'shelf'];
+export const REF_KINDS = ['album', 'playlist', 'artist', 'shelf', 'genre'];
 export const MAX_BROWSE_ROWS = 25;
 export const MAX_SHELF_ITEMS = 10;
 export const MAX_HANDLE_BYTES = 64;
@@ -266,7 +266,9 @@ export function browsePayload(view, detail = null, cursor = null, refresh = fals
  const ref = detail ? cleanRef(detail) : null;
  if (detail && !ref) return null;
  if ((view === 'playlistTracks' || view === 'albumTracks' || view === 'artistAlbums') && !ref) return null;
- if (ref && view !== 'recommendations' && view !== 'playlistTracks' && view !== 'albumTracks' && view !== 'artistAlbums') return null;
+ if (view === 'genres' && ref) return null;
+ if (view === 'charts' && ref && (ref.kind !== 'genre' || ref.namespace !== 'catalog')) return null;
+ if (ref && view !== 'recommendations' && view !== 'playlistTracks' && view !== 'albumTracks' && view !== 'artistAlbums' && !(view === 'charts' && ref.kind === 'genre' && ref.namespace === 'catalog')) return null;
  if (cursor !== null && (!handle(cursor) || refresh)) return null;
  const p = {view};
  if (ref) p.detail = ref;

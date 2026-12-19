@@ -93,3 +93,28 @@
 @container (max-width:850px){.findPair{grid-template-columns:minmax(0,1fr)}.findFilters>button{margin-left:0}.find h1{font-size:32px}}
 @container (max-width:600px){.findAlbum{display:none}.full .findRow,.findRow{grid-template-columns:20px minmax(0,1fr) 40px 68px;gap:6px;padding:0 4px}.findTrack{gap:8px}.findFilters button{padding:0 10px}.findTop strong{font-size:24px}}
 @media(prefers-reduced-motion:reduce){.findPlay{transition:none}}
+.findSuggestBar,.findActiveTags,.findFieldHelp{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.findSuggestBar{margin-top:14px}
+.findActiveTags,.findFieldHelp{margin-top:12px}
+.findSuggestLabel,.findFieldLabel{font-size:12px;font-weight:600;color:var(--faint);letter-spacing:.02em}
+.findSuggest{display:inline-flex;align-items:center;gap:7px;height:30px;max-width:100%;padding:0 12px;border-radius:15px;background:var(--hover);font-size:13px;font-weight:600}
+.findSuggest:hover{background:var(--hover2)}
+.findSuggest span{font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.03em}
+.findTagChip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 8px 0 12px;border-radius:15px;background:var(--accent-soft);color:var(--accent-text);font-size:13px;font-weight:600}
+.findTagChip:hover{filter:brightness(1.08)}
+.findTagChip svg{width:11px;height:11px}
+.findFieldChip{height:26px;padding:0 9px;border-radius:13px;border:1px solid var(--b2);background:transparent;color:var(--text2);font-size:12px;font-weight:600}
+.findFieldChip:hover{background:var(--hover);color:var(--text)}
+.findLyricsNote,.findFieldNote{font-size:12px;color:var(--faint)}
+.find .findGenreSec{margin:0 0 32px}
+.findGenreHead{margin:22px 0 14px}
+.find .genrechips,.genrechips{display:flex;gap:8px;flex-wrap:wrap}
+.find .genrechips{margin-top:2px}
+.genrechip{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 13px;border-radius:16px;background:var(--hover);font-size:13px;font-weight:600;color:var(--text);transition:background var(--t-fast),color var(--t-fast)}
+.genrechip:hover{background:var(--hover2)}
+.genrechip>span{font-size:11px;font-weight:600;color:var(--faint)}
+.genrechip.skel{width:78px;background:var(--hover);opacity:.55;pointer-events:none}
+.genredisc .genrechips{margin-top:0}
+.findLyricsUnavailable{max-width:560px;margin-left:auto;margin-right:auto}
+.findLyricsUnavailable p{font-size:14px;line-height:1.5}
+@container (max-width:600px){.findLyricsNote,.findFieldNote{flex-basis:100%}}
