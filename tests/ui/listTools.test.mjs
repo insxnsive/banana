@@ -2,10 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { installEnv } from './env.mjs';
+import { installEnv, localLibrary } from './env.mjs';
 
 const env = installEnv();
-const { A } = await import('../../ui/js/host.js');
+const { A, QUEUE_CAP } = await import('../../ui/js/host.js');
 const { Lib, store, metaOf, loadLibrary, save, flushSave, KEY } = await import('../../ui/js/state.js');
 const { setRoute } = await import('../../ui/js/router.js');
 const { renderView } = await import('../../ui/js/views/index.js');
@@ -38,6 +38,30 @@ const loadLocal = () => {
  setRoute({ name: 'library' });
  renderView({ keepFocus: true });
 };
+
+/* A 120-song PC library: 105 songs match the "Keep" filter, so both the sorted list and the filtered list are longer
+   than one queue batch. */
+const BIG_BASE = localLibrary([{ id: 'al.big', size: 120, title: 'Big Album' }]);
+const BIG = {
+ ...BIG_BASE,
+ songs: BIG_BASE.songs.map((s, i) => ({ ...s, title: (i < 105 ? 'Keep ' : 'Drop ') + String(i + 1).padStart(3, '0') })),
+};
+const loadBig = () => {
+ clearAllListQueries();
+ store.listSort = {};
+ loadLibrary(BIG);
+ setRoute({ name: 'library' });
+ renderView({ keepFocus: true });
+};
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const waitQueued = async (ops, count, ms = 5000) => {
+ const start = Date.now();
+ while (env.calls.filter(([op]) => ops.includes(op)).length < count) {
+  if (Date.now() - start > ms) throw new Error('timed out waiting for paced queue batches');
+  await sleep(20);
+ }
+};
+const queueOps = c => c[0] === 'playNow' || c[0] === 'playNext';
 
 test('pure list sorting and filtering are stable, numeric for time and validated on load', () => {
  const rows = [
@@ -152,6 +176,61 @@ test('playlist pages get their own filter and sort, and filtered play-all follow
  env.take();
  A.playList(full.ids, 0, full.src, false);
  assert.deepEqual(env.take(), [['startCollection', { source: { kind: 'library', id: 'library', title: 'Library' }, startAt: 0 }]], 'the unfiltered library still starts the host collection');
+});
+
+test('Play all, Shuffle and Play next reach a whole sorted or filtered local library longer than one batch', async () => {
+ const expectPlayAll = async (ctx, shuffle) => {
+  env.take();
+  const realRandom = Math.random;
+  if (shuffle) Math.random = () => 0.37;
+  try { A.playList(ctx.ids, 0, ctx.src, shuffle); } finally { Math.random = realRandom; }
+  const first = env.take().filter(queueOps);
+  assert.equal(first.length, Math.min(ctx.ids.length, QUEUE_CAP + 1), 'the pick and the first batch go at once');
+  await waitQueued(['playNow', 'playNext'], ctx.ids.length - first.length);
+  const sent = first.concat(env.take().filter(queueOps));
+  assert.equal(sent.length, ctx.ids.length, 'every visible song is queued');
+  assert.equal(sent[0][0], 'playNow');
+  assert.ok(sent.slice(1).every(([op]) => op === 'playNext'));
+  const played = sent[0][1].track.identity.local;
+  const rest = sent.slice(1).map(([, p]) => p.track.identity.local).reverse();
+  if (shuffle) {
+   assert.ok(ctx.ids.includes(played), 'Shuffle starts on a visible song');
+   assert.equal(rest.length, ctx.ids.length - 1);
+   assert.deepEqual(rest.slice().sort(), ctx.ids.filter(id => id !== played).sort(), 'every other visible song follows once');
+  } else {
+   assert.deepEqual([played, ...rest], ctx.ids, 'Play all keeps the visible order across batches');
+  }
+ };
+ const expectQueueNext = async ctx => {
+  env.take();
+  A.queueNext(ctx.ids);
+  const first = env.take().filter(queueOps);
+  assert.equal(first.length, Math.min(ctx.ids.length, QUEUE_CAP), 'Play next sends one batch at once');
+  assert.ok(first.every(([op]) => op === 'playNext'));
+  await waitQueued(['playNext'], ctx.ids.length - first.length);
+  const sent = first.concat(env.take().filter(queueOps));
+  assert.equal(sent.length, ctx.ids.length, 'every visible song is queued to play next');
+  assert.deepEqual(sent.map(([, p]) => p.track.identity.local).reverse(), ctx.ids, 'the visible order is kept across batches');
+ };
+ loadBig();
+ applyListSort('library', 'title');
+ let ctx = ctxs.get('library');
+ assert.equal(ctx.ids.length, 120);
+ assert.deepEqual(ctx.ids, rowIds(html()), 'the sorted library shows all 120 songs');
+ assert.equal(ctx.ids[0], BIG.songs[105].id, 'sorting puts the Drop songs first');
+ await expectPlayAll(ctx, false);
+ await expectPlayAll(ctx, true);
+ await expectQueueNext(ctx);
+
+ resetListSort('library');
+ onListFilterInput({ dataset: { listFilter: 'library' }, value: 'Keep', selectionStart: 4, selectionEnd: 4 });
+ ctx = ctxs.get('library');
+ assert.equal(ctx.ids.length, 105, 'more than QUEUE_CAP songs remain under the filter');
+ assert.deepEqual(ctx.ids, rowIds(html()));
+ assert.match(html(), /Showing 105 of 120 songs/);
+ await expectPlayAll(ctx, false);
+ await expectPlayAll(ctx, true);
+ await expectQueueNext(ctx);
 });
 
 test('filter input shows an empty state, clears with its button or Escape, and never starts playback', () => {

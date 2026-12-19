@@ -592,7 +592,7 @@ test('a row plays from its own occurrence, so a repeated song starts at the row 
   back();
 });
 
-test('a partial or long list names how many songs really go to the queue', () => {
+test('a partial or long list names how many songs really go to the queue', async () => {
   const { rec } = connect();
   const pref = ref('playlist', 'p70', 'library');
   page(rec, 'recommendations', [shelf('g1', 'Mix', [plCard('p70', 'Long list')])]);
@@ -610,14 +610,24 @@ test('a partial or long list names how many songs really go to the queue', () =>
   try {
     env.take();
     browseAct('appleListPlay', el(/data-act="appleListPlay" data-ai="(a\d+)"/.exec(view())[1]));
-    const sent = env.take().filter(c => c[0] === 'playNow' || c[0] === 'playNext');
-    assert.equal(sent.length, QUEUE_CAP + 1, 'the pick and at most QUEUE_CAP more');
+    const firstBatch = env.take().filter(c => c[0] === 'playNow' || c[0] === 'playNext');
+    assert.equal(firstBatch.length, QUEUE_CAP + 1, 'the pick and the first batch of QUEUE_CAP more are sent at once');
+    const deadline = Date.now() + 4000;
+    while (env.calls.filter(c => c[0] === 'playNow' || c[0] === 'playNext').length < 75 - firstBatch.length) {
+      assert.ok(Date.now() < deadline, 'the rest of the long list arrives in the next paced batch');
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const sent = firstBatch.concat(env.take().filter(c => c[0] === 'playNow' || c[0] === 'playNext'));
+    assert.equal(sent.length, 75, 'every loaded song reaches the queue, not just the first 61');
+    const visible = Array.from({ length: 75 }, (_, n) => 'c' + (500 + n));
+    assert.equal(sent[0][1].track.identity.catalog, visible[0], 'the first row plays now');
+    assert.deepEqual(sent.slice(1).map(([, p]) => p.track.identity.catalog).reverse(), visible.slice(1), 'the rest follow in visible order across batches');
     // A row near the end sends only the rows after it.
     const rowsAi = [...view().matchAll(/<tr tabindex="0" data-song="[^"]+" data-ai="(a\d+)"/g)].map(m => m[1]);
     browseRowPlay({ dataset: { ai: rowsAi[70] } });
     assert.equal(env.take().filter(c => c[0] === 'playNow' || c[0] === 'playNext').length, 5);
   } finally { A.playList = real; }
-  assert.deepEqual(titles, ['Long list (first 61 songs)', 'Long list (5 songs)']);
+  assert.deepEqual(titles, ['Long list (75 songs)', 'Long list (5 songs)']);
   back();
 });
 

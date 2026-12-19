@@ -47,18 +47,43 @@ const menu = env.el('#menu');
 const reset = () => { quiet(0, 'added', ''); resetProviderState(); setRoute({ name: 'home' }); loadLibrary(DEMO); S.up = []; S.cur = null; menu.hidden = true; env.el('#toast').hidden = true; env.take(); };
 const ids = Array.from({ length: 4 }, (_, i) => 'd10' + (i + 1));
 
-test('Play next and Add to queue send different host operations in opposite build orders', () => {
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const waitForCalls = async (count, ops, ms = 4000) => {
+ const start = Date.now();
+ while (env.calls.filter(([op]) => ops.includes(op)).length < count) {
+  if (Date.now() - start > ms) throw new Error('timed out waiting for queued commands');
+  await sleep(20);
+ }
+};
+
+test('Play next and Add to queue send different host operations in opposite build orders', async () => {
  reset();
  A.queueNext(ids.slice(0, 2));
  assert.deepEqual(env.take().map(([op, p]) => [op, p.track.identity.catalog]), [['playNext', 'd102'], ['playNext', 'd101']], 'Play next is sent last first so d101 stays first');
  A.addToQueue(ids.slice(0, 2));
  assert.deepEqual(env.take().map(([op, p]) => [op, p.track.identity.catalog]), [['addToEnd', 'd101'], ['addToEnd', 'd102']], 'Add to queue is sent first to last because each append joins the end');
- // Bulk add caps at QUEUE_CAP, in list order, and keeps one quiet notice for the batch.
- const many = Array.from({ length: 65 }, () => 'd101');
+ // A long Add to queue keeps the bridge burst in one batch, then appends the rest on the next paced batch in list order.
+ const many = Array.from({ length: 65 }, (_, i) => ids[i % ids.length]);
  A.addToQueue(many);
- const capped = env.take();
- assert.equal(capped.length, 60, 'at most 60 tracks are appended by one action');
- assert.ok(capped.every(([op, p]) => op === 'addToEnd' && p.track.identity.catalog === 'd101'));
+ assert.equal(env.calls.length, 60, 'the first batch sends at most QUEUE_CAP tracks');
+ await waitForCalls(65, ['addToEnd']);
+ const sent = env.take();
+ assert.equal(sent.length, 65, 'every track is appended, none are dropped past the batch size');
+ assert.deepEqual(sent.map(([, p]) => p.track.identity.catalog), many.map(id => metaOf(id).identity.catalog), 'the tail of the list follows in order');
+});
+
+test('a long bulk queue folds every batch notice into one toast at the end', () => {
+ reset();
+ const toastEl = env.el('#toast');
+ quiet(65, 'addedAtEnd', '65 songs added to the end of the queue');
+ for (let i = 1; i < 65; i++) {
+  onNotice({ kind: { kind: 'addedAtEnd', title: 'Song 1' }, undo: i });
+  assert.equal(toastEl.hidden, true, 'no toast until the final notice arrives');
+ }
+ onNotice({ kind: { kind: 'addedAtEnd', title: 'Song 1' }, undo: 65 });
+ assert.equal(toastEl.hidden, false);
+ assert.match(toastEl.innerHTML, /^<span>65 songs added to the end of the queue<\/span>/);
+ reset();
 });
 
 test('song menu routes Play next and Add to queue differently for local and Apple songs', () => {

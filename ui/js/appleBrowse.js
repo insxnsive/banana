@@ -1,7 +1,7 @@
 import {AP, appleConnected, appleTrackId, setThumb} from './apple.js';
 import {AA, forgetArtistLinks} from './appleArtist.js';
 import {dropHiRes} from './appleHiRes.js';
-import {A, QUEUE_CAP, hasOp, live, send} from './host.js';
+import {A, hasOp, live, send} from './host.js';
 import {APPLE_ROW_PREFIX, SAVED_APPLE_MAX, SECTION_VIEWS, activeSection, appleRowId, appleTwins, cleanLibSection, cleanSavedApplePlaylists, isSavedAppleId, libState, resolveSavedCard, savedAppleRows, savedCatalogId, savedMetaMatches, savedPlaylistFor, sectionsFor, sidebarAppleRows} from './logic/appleLibrary.js';
 import {BROWSE_LINES} from './logic/appleText.js';
 import {WIRE, browsePayload, cleanBrowseArt, cleanBrowseFailed, cleanBrowseMeta, cleanBrowsePage, cleanBrowseState, cleanGenre, cleanRef, genreFromSubtitle, isCatalogId, refKey, sameRef} from './logic/appleWire.js';
@@ -1171,10 +1171,10 @@ function playLoadedNow(entry, title, {queue = false, shuffle = false, at = 0, vi
  if (!ids.length) { toast(BROWSE_LINES.nothingPlayable(title)); return false; }
  if (queue) { A.addToQueue(ids); return true; }
  const start = Math.min(Math.max(0, at), ids.length - 1);
- // The queue path sends the picked song and at most QUEUE_CAP more, so the label names what is really sent.
- const sent = Math.min(shuffle ? ids.length : ids.length - start, QUEUE_CAP + 1);
- // The label always names the bounded slice that is sent: the wire cannot prove a whole collection complete.
- const label = title + ' (' + (start === 0 && !shuffle ? 'first ' : '') + sent + (sent === 1 ? ' song)' : ' songs)');
+ // Every loaded song from the start (or the whole loaded list for Shuffle) is sent; a longer list arrives in paced batches.
+ const sent = shuffle ? ids.length : ids.length - start;
+ // The label names the slice that is played: from the picked row to the end of what is loaded here.
+ const label = title + ' (' + sent + (sent === 1 ? ' song)' : ' songs)');
  A.playList(ids, start, {kind: 'apple', id: entry.key, title: label}, shuffle, !!at);
  if (entry.view === 'playlistTracks' && entry.detail) noteApplePlayed(entry.detail);
  return true;
