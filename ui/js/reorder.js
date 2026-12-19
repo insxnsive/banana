@@ -1,4 +1,5 @@
 import {A} from './host.js';
+import {sortStateOf} from './logic/listTools.js';
 import {moveItems, stepItems} from './logic/selection.js';
 import {route} from './router.js';
 import {ROW, isSelected} from './selection.js';
@@ -56,15 +57,22 @@ function stepQueue(button, delta) {
 /* ---------- A local playlist's tracks ---------- */
 const TRACK = '.tt tbody tr[data-song]';
 const localPlaylist = () => route.name === 'playlist' ? store.playlists.find(p => p.id === route.id) || null : null;
+/* A table sorted by a list header (for example Title) always redraws in that order, so moving stored slots would only
+   make the row snap back while claiming it moved. Reordering is available in Custom/original order; Remove still works. */
+const listSorted = () => { const p = localPlaylist(); return !!(p && sortStateOf(store.listSort, 'playlist:' + p.id).key); };
 /* A row of the page that a drag in it would reorder (and that dragdrop.js therefore leaves alone). */
 export function isReorderRow(row) {
  const p = localPlaylist();
  return !!(p && row && row.closest && row.closest('.tt[data-ctx="playlist:' + p.id + '"]'));
 }
-const slotsOf = box => [...box.children].filter(r => r.dataset && r.dataset.i !== undefined).map(r => +r.dataset.i);
+const rowsOf = box => [...box.children].filter(r => r.dataset && r.dataset.i !== undefined);
+/* dataset.i is the visible row number used by playback and focus; a sorted or filtered playlist also records the
+   track's slot in the stored list, which is what reordering writes back. Test rows without that field fall back to i. */
+const slotOf = r => r.dataset.playlistIndex !== undefined ? +r.dataset.playlistIndex : +r.dataset.i;
+const slotsOf = box => rowsOf(box).map(slotOf);
 const groupOf = (box, base) => {
  const g = new Set();
- for (const r of box.children) if (r.dataset && r.dataset.i !== undefined && isSelected(r.dataset.song)) g.add(base.indexOf(+r.dataset.i));
+ for (const r of box.children) if (r.dataset && r.dataset.i !== undefined && isSelected(r.dataset.song)) g.add(base.indexOf(slotOf(r)));
  return g;
 };
 /* Writes the new order of the tracks that are drawn (`order` lists their old indices in the new order) back into the playlist. */
@@ -76,10 +84,10 @@ function applyOrder(p, base, order) {
  renderView({keepFocus: true});
 }
 export function dropTrack(box, info) {
- const p = localPlaylist(); if (!p) return;
+ const p = localPlaylist(); if (!p || listSorted()) return;
  const base = slotsOf(box);
  if (!base.length) return;
- const row = [...box.children].find(r => r.dataset.i === String(base[info.from]));
+ const row = rowsOf(box)[info.from];
  const group = row && isSelected(row.dataset.song) ? groupOf(box, base) : null;
  // Dropped where it was: nothing moves, unless it is one of several selected tracks, which still gather there.
  if (info.from === info.to && !(group && group.size > 1)) return;
@@ -89,14 +97,14 @@ export function dropTrack(box, info) {
  announce((group && group.size > 1 ? group.size + ' songs' : s ? s.title : 'Song') + ' moved to position ' + (r.at[0] + 1) + ' of ' + base.length);
 }
 function stepTrack(row, delta) {
- const p = localPlaylist(), box = row.parentElement; if (!p || !box) return false;
- const base = slotsOf(box), from = base.indexOf(+row.dataset.i);
+ const p = localPlaylist(), box = row.parentElement; if (!p || !box || listSorted()) return false;
+ const base = slotsOf(box), from = base.indexOf(slotOf(row));
  if (from < 0) return false;
  const group = isSelected(row.dataset.song) ? groupOf(box, base) : null;
  const r = stepItems(base, from, delta, group);
  if (!r) return false;
  applyOrder(p, base, r.list);
- const again = $('#view .tt tbody tr[data-i="' + base[r.at[0]] + '"]');
+ const again = $$('#view .tt tbody tr').find(tr => tr.dataset && slotOf(tr) === base[r.at[0]]);
  if (again) again.focus();
  const s = song(p.songIds[base[r.at[0]]]);
  announce((group && group.size > 1 ? group.size + ' songs' : s ? s.title : 'Song') + ' moved to position ' + (r.at[0] + 1) + ' of ' + base.length);
@@ -142,8 +150,8 @@ export function initReorder() {
  bindListDrag(view, {
   row: TRACK, handle: 'tr', pitch: 64,
   ignore: 'button, a, input, select, textarea, [role=slider], [contenteditable]',
-  canDrag: () => !!localPlaylist(),
-  press: e => noMods(e) && isReorderRow(e.target.closest(TRACK)),
+  canDrag: () => !!localPlaylist() && !listSorted(),
+  press: e => noMods(e) && !listSorted() && isReorderRow(e.target.closest(TRACK)),
   skip: () => false,
   idOf: r => r.dataset.i,
   scroller: () => $('#main'),
@@ -166,7 +174,7 @@ export function initReorder() {
  view.addEventListener('keydown', e => {
   if (!alt(e)) return;
   const row = e.target.closest ? e.target.closest(ROW) : null;
-  if (!row || !isReorderRow(row)) return;
+  if (!row || !isReorderRow(row) || listSorted()) return;
   e.preventDefault(); e.stopPropagation();
   stepTrack(row, e.key === 'ArrowUp' ? -1 : 1);
  });

@@ -28,11 +28,16 @@ export function overflowBtn(label, extra = '') {
 }
 export function trackTable(ids, ctx, opts = {}) {
  const covers = opts.covers !== false, showAlbum = opts.album !== false;
+ const edit = opts.playlistEdit && typeof opts.playlistEdit.id === 'string' ? opts.playlistEdit : null;
  const key = opts.listKey || ctx.key;
  const fieldsOf = id => { const s = song(id); return {title: s ? s.title : '', artist: artistName(s), album: albumTitle(s), time: s && s.durationMs ? s.durationMs : 0}; };
  const textOf = id => { const s = song(id); return [s ? s.title : '', artistName(s), albumTitle(s)].join(' '); };
  const info = arrangeListFor(key, ids, {textOf, fieldsOf});
  const visibleIds = info.items;
+ // Map each visible row back to its slot in the playlist record so remove and reorder target the right track even
+ // when this local playlist is sorted or filtered.
+ const editSlots = new Map();
+ if (edit) ids.forEach((id, k) => { if (!editSlots.has(id)) editSlots.set(id, []); editSlots.get(id).push(k); });
  const rows = visibleIds.map((id, i) => {
   const s = song(id); if (!s) return '';
   const playingRow = S.cur && S.cur.song === id;
@@ -46,8 +51,10 @@ export function trackTable(ids, ctx, opts = {}) {
   const rowClass = [playingRow ? 'playing' : '', disconnected ? 'off' : ''].filter(Boolean).join(' ');
   const like = opts.likes === false ? '' : heartBtn(id);
   const more = s.sc ? '' : overflowBtn(s.title);
-  const acts = like || more ? '<span class="lkacts">' + like + more + '</span>' : '';
-  return '<tr tabindex="' + (disconnected ? '-1' : '0') + '" data-song="' + esc(id) + '" data-i="' + i + '"' + (disconnected ? ' data-unavailable="true"' : '') + (rowClass ? ' class="' + rowClass + '"' : '') + '>' +
+  const slot = edit ? (editSlots.get(id)?.shift() ?? -1) : -1;
+  const remove = edit ? '<button class="rowremove" data-act="removeFromPlaylist" data-id="' + esc(id) + '" data-playlist="' + esc(edit.id) + '" data-index="' + slot + '" aria-label="Remove ' + esc(s.title) + ' from ' + esc(edit.title) + '" title="Remove from playlist">' + icon('x', 2) + '</button>' : '';
+  const acts = edit ? '<div class="rowacts">' + like + more + remove + '</div>' : (like || more ? '<span class="lkacts">' + like + more + '</span>' : '');
+  return '<tr tabindex="' + (disconnected ? '-1' : '0') + '" data-song="' + esc(id) + '" data-i="' + i + '"' + (edit ? ' data-playlist-index="' + slot + '"' : '') + (edit && edit.canReorder !== false ? ' aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"' : '') + (disconnected ? ' data-unavailable="true"' : '') + (rowClass ? ' class="' + rowClass + '"' : '') + '>' +
    '<td class="n"><span class="num">' + (i + 1) + '</span>' + MARK_SMALL + '<button class="rowplay" data-act="playRow" aria-label="Play ' + esc(s.title) + '"' + (disconnected ? ' disabled' : '') + '>' + icon('play') + '</button></td>' +
    '<td><div class="ti">' + (covers ? artHtml(songCover(id)) : '') + '<div class="tx"><div class="tl ellipsis">' + esc(s.title) + '</div>' + (covers ? '<div class="ar ellipsis">' + sub + '</div>' : '') + '</div></div></td>' +
    (showAlbum ? '<td class="al"><div class="ellipsis">' + (s.albumId ? '<button class="textlink" data-act="go" data-route="album" data-id="' + esc(s.albumId) + '">' + esc(albumTitle(s)) + '</button>' : esc(albumTitle(s))) + '</div></td>' : '') +

@@ -2,9 +2,11 @@ import {A} from './host.js';
 import {appleContextTarget, openAppleAlbumContextMenu, openAppleArtistContextMenu, openApplePlaylistContextMenu} from './appleBrowse.js';
 import {openSongContextMenu} from './actions.js';
 import {keyOk} from './logic/availability.js';
+import {sortStateOf} from './logic/listTools.js';
+import {duplicatePlaylist, openPlaylistEditor} from './playlistEditing.js';
 import {playlistRows} from './providers.js';
 import {go, route} from './router.js';
-import {Lib, S, song} from './state.js';
+import {Lib, S, song, store} from './state.js';
 import {icon} from './ui/icons.js';
 import {openMenu} from './ui/menu.js';
 
@@ -54,6 +56,7 @@ export function localPlaylistMenuItems(id, opts = {}) {
  const items = [];
  if (playable) items.push({id: 'play', label: 'Play', icon: icon('play')}, {id: 'shuffle', label: 'Shuffle', icon: icon('shuffle')}, {id: 'queue', label: 'Add to queue', icon: icon('queue')});
  if (!current) items.push({id: 'open', label: 'Open', icon: icon('right')});
+ if (p.local) items.push('-', {id: 'edit', label: 'Edit details', icon: icon('edit')}, {id: 'duplicate', label: 'Duplicate', icon: icon('plus')});
  return items;
 }
 
@@ -66,6 +69,8 @@ export function runLocalPlaylistPick(id, pick) {
  }
  if (pick === 'queue') { A.addToQueue(p.songIds, p); return true; }
  if (pick === 'open') { go({name: 'playlist', id}); return true; }
+ if (pick === 'duplicate' && p.local) { duplicatePlaylist(id); return true; }
+ if (pick === 'edit' && p.local) { openPlaylistEditor(id); return true; }
  return false;
 }
 
@@ -142,7 +147,13 @@ export function openContextMenuFor(el, at, opts = {}) {
   const id = songEl.dataset.song;
   if (!id || !song(id)) return false;
   const unavailable = songEl.dataset.unavailable === 'true' || !!(songEl.classList && songEl.classList.contains('off'));
-  return openSongContextMenu(id, at, {playable: !unavailable, btn, returnTo: wantedReturn || btn || songEl});
+  const playlist = route.name === 'playlist' ? Lib.playlists.get(route.id) : null;
+  const tr = typeof songEl.closest === 'function' ? songEl.closest('.tt tbody tr') : null;
+  const index = tr && tr.dataset ? Number(tr.dataset.playlistIndex !== undefined ? tr.dataset.playlistIndex : tr.dataset.i) : NaN;
+  const playlistEdit = playlist && playlist.local && tr && Number.isInteger(index) && index >= 0
+   ? {id: playlist.id, title: playlist.title, index, count: Array.isArray(playlist.songIds) ? playlist.songIds.length : 0, canReorder: !sortStateOf(store.listSort, 'playlist:' + playlist.id).key} : null;
+  const songOpts = {playable: !unavailable, btn, returnTo: wantedReturn || btn || songEl};
+  return openSongContextMenu(id, at, playlistEdit ? {...songOpts, playlistEdit} : songOpts);
  }
  const list = localPlaylistTarget(el);
  if (list) return openLocalPlaylistContextMenu(list.id, at, {btn, returnTo: wantedReturn || btn || list.anchor});

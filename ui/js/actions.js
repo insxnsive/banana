@@ -5,6 +5,7 @@ import {Lib, curSong, isLikedSong, isLocal, loadLibrary, nextAppleLikeAt, save, 
 import {$, $$} from './ui/dom.js';
 import {popHeart} from './ui/heart.js';
 import {appleCredits} from './ui/links.js';
+import {movePlaylistTrack, removePlaylistTrack} from './playlistEditing.js';
 import {icon} from './ui/icons.js';
 import {openMenu} from './ui/menu.js';
 import {toast} from './ui/toast.js';
@@ -47,6 +48,15 @@ export function songMenuItems(id, opts = {}) {
   if (s.artistId || (apple && appleCredits(s).length > 0)) nav.push({id: 'artist', label: 'Go to artist', icon: icon('artist')});
   if (nav.length) items.push('-', ...nav);
  }
+ const edit = opts.playlistEdit;
+ if (edit) {
+  const editItems = [];
+  const canReorder = edit.canReorder !== false;
+  if (canReorder && Number.isInteger(edit.index) && edit.index > 0) editItems.push({id: 'plmoveup', label: 'Move up', icon: icon('up')});
+  if (canReorder && Number.isInteger(edit.index) && edit.index < edit.count - 1) editItems.push({id: 'plmovedown', label: 'Move down', icon: icon('down')});
+  editItems.push({id: 'plremove', label: 'Remove from ' + edit.title, icon: icon('minus')});
+  addBlock(items, editItems);
+ }
  const model = songInfo(id, s);
  const extra = [
   {id: 'info', label: 'Song info and credits', icon: icon('info')},
@@ -69,6 +79,12 @@ export function runSongPick(id, pick, opts = {}) {
  if (pick === 'play') { if (opts.playable !== false) A.playSong(id); return true; }
  if (pick === 'next') { if (opts.playable !== false) A.queueNext([id]); return true; }
  if (pick === 'queue') { if (opts.playable !== false) A.addToQueue([id]); return true; }
+ if (opts.playlistEdit && (pick === 'plmoveup' || pick === 'plmovedown' || pick === 'plremove')) {
+  const e = opts.playlistEdit;
+  if (pick === 'plremove') return removePlaylistTrack(e.id, e.index, id).ok;
+  if (e.canReorder === false) return false;
+  return movePlaylistTrack(e.id, e.index, e.index + (pick === 'plmoveup' ? -1 : 1)).ok;
+ }
  if (pick === 'like') { toggleLike(id); return true; }
  if (pick === 'lib' && !s.apple && !isLocal()) {
   if (store.library.has(id)) store.library.delete(id); else store.library.add(id);

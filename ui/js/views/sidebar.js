@@ -241,9 +241,25 @@ export function renderPlaylists(opts) {
  } else {
   if (appleFail) html += appleFailedCard();
   if (failed.length) html += failed.map(syncFailedCard).join('');
-  if (list.length) html += list.map(p => playlistRow(p, rowOpts)).join('');
-  if (appleWait) html += appleSkeleton(list.length ? 2 : 4);
-  else if (!list.length && !hasQuery && !failed.length && !appleFail) html += '<div class="plempty">No playlists yet.</div>';
+  const folderList = !grouped && !hasQuery && Array.isArray(store.plFolders) ? store.plFolders : [];
+  const folderRows = folderList.map(f => ({folder: f, rows: list.filter(p => p.local && p.folderId === f.id)})).filter(x => x.rows.length);
+  if (folderRows.length) {
+   const assigned = new Set(folderRows.flatMap(x => x.rows.map(p => p.id)));
+   const rest = list.filter(p => !assigned.has(p.id));
+   html += folderRows.map(({folder, rows}) => {
+    const collapsed = folder.collapsed === true;
+    const boxId = 'plfolder-' + esc(folder.id);
+    const head = '<button class="plgroup-head" data-act="plToggleFolder" data-folder-id="' + esc(folder.id) + '" data-fk="plf:' + esc(folder.id) + '" aria-expanded="' + (!collapsed) + '"' + (collapsed ? '' : ' aria-controls="' + boxId + '"') + ' data-mk="h"><span class="plgroup-ic">' + icon('folder') + '</span><span class="plgroup-name">' + esc(folder.title) + '</span><span class="plgroup-count">' + rows.length + '</span>' + icon(collapsed ? 'right' : 'down', 2) + '</button>';
+    const rowsHtml = collapsed ? '' : '<div class="plgroup-rows" id="' + boxId + '" role="group" aria-label="' + esc(folder.title) + '" data-mk="r">' + rows.map(p => playlistRow(p, rowOpts)).join('') + '</div>';
+    return '<div class="plr plg plfolder" data-mk="f:' + esc(folder.id) + '"><div class="plr-in" data-mk="i"><section class="plgroup plfolder" aria-label="' + esc(folder.title) + '" data-mk="s">' + head + rowsHtml + '</section></div></div>';
+   }).join('');
+   if (rest.length) html += rest.map(p => playlistRow(p, rowOpts)).join('');
+   if (appleWait) html += appleSkeleton(rest.length ? 2 : 4);
+  } else {
+   if (list.length) html += list.map(p => playlistRow(p, rowOpts)).join('');
+   if (appleWait) html += appleSkeleton(list.length ? 2 : 4);
+   else if (!list.length && !hasQuery && !failed.length && !appleFail) html += '<div class="plempty">No playlists yet.</div>';
+  }
   if (hasQuery) html += noMatchHtml(PLS.filter.trim(), shown === 0);
  }
  drawList(html, appleWait, !!(opts && opts.flip));

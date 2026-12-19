@@ -81,6 +81,29 @@ dialog::backdrop{background:rgba(8,7,6,.62);backdrop-filter:blur(10px)}
 .prompt h2{font-size:22px;margin-bottom:8px}
 .prompt p{margin:0 0 20px;color:var(--text2)}
 .prompt .acts{flex-wrap:wrap}
+/* Local playlist details editor: description, cover palette and folder picker */
+.pledit{width:min(560px,calc(var(--ui-view-w,100vw) - 32px));max-height:calc(var(--ui-view-h,100vh) - 32px);overflow-y:auto}
+.pledit .pledit-sub{margin:-4px 0 18px;font-size:13px;color:var(--faint);overflow-wrap:anywhere}
+.plfield{display:flex;flex-direction:column;min-width:0;margin:0 0 16px;padding:0;border:0}
+.plfield>span,.plfield>legend{display:block;margin-bottom:7px;padding:0;font-size:13px;font-weight:600;color:var(--text2)}
+.plfield small{margin-left:4px;font-weight:500;color:var(--faint)}
+.plfield textarea,.plfield input[type=text],.plfield select{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--field-line);border-radius:10px;background:var(--field);color:var(--text);font:inherit;font-size:14px;outline:none}
+.plfield textarea{min-height:78px;resize:vertical;line-height:1.45}
+.plfield textarea:focus-visible,.plfield input[type=text]:focus-visible,.plfield select:focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,210,63,.14);outline:none}
+.plcoverrow{display:flex;align-items:flex-start;gap:16px}
+.pleditpreview{flex:none;width:104px;height:104px;border-radius:12px;overflow:hidden;box-shadow:0 12px 26px rgba(0,0,0,.3)}
+.pleditpreview .art,.pleditpreview svg{display:block;width:100%;height:100%}
+.plcoverctl{display:flex;flex:1;min-width:0;flex-direction:column;align-items:flex-start;gap:10px}
+.plcoverkinds{display:flex;flex-wrap:wrap;gap:6px}
+.plcoverkind{height:28px;padding:0 11px;border-radius:14px;background:var(--hover);font-size:12px;font-weight:600;color:var(--text2)}
+.plcoverkind:hover,.plcoverkind.hv{background:var(--hover2);color:var(--text)}
+.plcoverkind[aria-pressed="true"]{background:var(--text);color:var(--bg)}
+.plcovercolors{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;width:100%}
+.plcolor{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--text2)}
+.plcolor input[type=color]{width:100%;height:30px;padding:0;border:1px solid var(--field-line);border-radius:8px;background:none;cursor:pointer}
+.plfolderpick{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.pledit .acts{justify-content:flex-end;margin-top:20px}
+@media (max-height:640px){.pledit{padding:18px 24px}.pledit .pledit-sub{margin-bottom:12px}.pledit .acts{margin-top:12px}}
 .prompt.songinfo{width:min(520px,calc(var(--ui-view-w,100vw) - 32px))}
 .infoStatus{margin:0 0 14px;padding:10px 12px;border-radius:10px;background:var(--s3);border:1px solid var(--b2);font-size:13px;line-height:18px;color:var(--text)}
 .infoStatus[hidden]{display:none}

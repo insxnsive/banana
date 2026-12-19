@@ -257,6 +257,20 @@ button.byline:hover{background:var(--hover)}
 .listempty p{margin:0 0 6px}
 .listempty .btn{margin-top:14px}
 .tt .lkacts{display:flex;align-items:center;justify-content:flex-end;gap:2px}
+/* Local playlist editing: description, folder chip, and per-row remove control */
+.colacts.placts{gap:8px;flex-wrap:wrap}
+.colacts.placts .btn{padding:0 14px;gap:7px}
+.pldesc{margin:8px 0 0;max-width:64ch;font-size:15px;line-height:1.45;color:var(--text2);white-space:pre-line;overflow-wrap:anywhere}
+.plhint{margin:12px 0 0;padding:0 2px;font-size:13px;color:var(--faint)}
+.plfolderchip{display:inline-flex;align-items:center;gap:6px}
+.plfolderchip svg{width:13px;height:13px}
+.tt .rowacts{display:flex;align-items:center;justify-content:flex-end;gap:2px}
+.tt .rowremove{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:50%;color:var(--text2);opacity:0;transition:opacity var(--t-fast),color var(--t-fast),background var(--t-fast)}
+.tt .rowremove svg{width:13px;height:13px}
+.tt tr:hover .rowremove,.tt tr.hv .rowremove,.tt tr:focus-within .rowremove,.tt .rowremove:focus-visible{opacity:1}
+.rowremove:hover,.rowremove.hv{background:var(--hover2);color:var(--text)}
+.tt .rowremove:focus-visible{outline-offset:-2px}
+@media (hover:none){.tt .rowremove{opacity:1}}
 /* Long titles and album names must not size the table: their text has no width of its own, so it
    truncates in its column instead of pushing Time and the heart out of view. The number column keeps
    a gap before the cover even when the window is too narrow for its 64px. */
