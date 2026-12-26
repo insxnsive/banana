@@ -231,6 +231,31 @@ fn plays_wait_in_order_leave_only_when_confirmed_and_the_oldest_go_past_the_limi
 }
 
 #[test]
+fn twenty_thousand_likes_all_wait_and_still_one_per_song() {
+    let mut outbox = Outbox::default();
+    let like = |n: usize, op: &str| change(op, apple(&n.to_string()), true, 1);
+    for n in 0..20_000 {
+        outbox.push_like(like(n, &format!("op{n}")));
+    }
+    assert_eq!(outbox.waiting_likes(), 20_000);
+    // A song that waits already is replaced, also after a restart.
+    let mut read = Outbox::from_json(&outbox.to_json());
+    assert_eq!(read, outbox);
+    read.push_like(like(19_999, "again"));
+    assert_eq!(read.waiting_likes(), 20_000);
+    // Past the most, the oldest goes; it is new when it comes again.
+    read.push_like(like(20_000, "more"));
+    assert_eq!(read.waiting_likes(), 20_000);
+    read.push_like(like(0, "back"));
+    assert_eq!(read.waiting_likes(), 20_000);
+    // Confirmed ones are gone for the set of waiting songs too.
+    let first: Vec<String> = read.likes_batch().into_iter().map(|c| c.op_id).collect();
+    read.confirm_likes(&first);
+    read.push_like(like(2, "after"));
+    assert_eq!(read.waiting_likes(), 20_000 - BATCH + 1);
+}
+
+#[test]
 fn only_the_last_like_change_per_song_waits() {
     let mut outbox = Outbox::default();
     outbox.push_like(change("a", apple("1"), true, 1));

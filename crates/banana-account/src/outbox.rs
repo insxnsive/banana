@@ -4,12 +4,12 @@
 use crate::likes::LikeChange;
 use crate::play::PlayRecord;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 /// About 2 MB of plays.
 pub const MAX_PLAYS_WAITING: usize = 10_000;
-/// Only the last change per song waits, so this is a number of songs.
-pub const MAX_LIKES_WAITING: usize = 5_000;
+/// Only the last change per song waits, so this is a number of songs. "Add them" puts every like here at once.
+pub const MAX_LIKES_WAITING: usize = 20_000;
 /// The most items in one request.
 pub const BATCH: usize = 200;
 
@@ -18,6 +18,9 @@ pub const BATCH: usize = 200;
 pub struct Outbox {
     plays: VecDeque<PlayRecord>,
     likes: VecDeque<LikeChange>,
+    /// The songs whose change waits, so a new change finds an older one without looking through all of them.
+    #[serde(skip)]
+    queued: HashSet<String>,
     /// Plays let go because too many waited, since the listener last saw the number.
     dropped_plays: u64,
 }
@@ -37,9 +40,13 @@ impl Outbox {
     /// A newer change for the same song replaces the one still waiting: only where the song ends up matters.
     pub fn push_like(&mut self, change: LikeChange) {
         let key = change.song.key();
-        self.likes.retain(|c| c.song.key() != key);
+        if !self.queued.insert(key.clone()) {
+            self.likes.retain(|c| c.song.key() != key);
+        }
         if self.likes.len() == MAX_LIKES_WAITING {
-            self.likes.pop_front();
+            if let Some(oldest) = self.likes.pop_front() {
+                self.queued.remove(&oldest.song.key());
+            }
         }
         self.likes.push_back(change);
     }
@@ -59,7 +66,14 @@ impl Outbox {
     }
 
     pub fn confirm_likes(&mut self, op_ids: &[String]) {
-        self.likes.retain(|c| !op_ids.contains(&c.op_id));
+        let queued = &mut self.queued;
+        self.likes.retain(|c| {
+            let waits = !op_ids.contains(&c.op_id);
+            if !waits {
+                queued.remove(&c.song.key());
+            }
+            waits
+        });
     }
 
     /// Sync turned off or "Pause history": nothing that waits may go later.

@@ -30,6 +30,9 @@ fn the_page_can_ask_only_what_it_may() {
     assert!(
         matches!(page_request(&frame(&format!(r#"{{"do":"likes","changes":[{like}]}}"#))), Some(PageRequest::Likes(l)) if l.len() == 1)
     );
+    assert!(
+        matches!(page_request(&frame(&format!(r#"{{"do":"oldPart","changes":[{like}]}}"#))), Some(PageRequest::OldPart(l)) if l.len() == 1)
+    );
     for bad in [
         r#"{"do":"signIn","on":true}"#,
         r#"{"do":"keep","on":true}"#,
@@ -1545,6 +1548,88 @@ fn quit_site(answers: usize) -> (Site, std::thread::JoinHandle<(Vec<String>, usi
         (lines, connections)
     });
     (site, server)
+}
+
+/// A signed-in account with a file of its own. The second value is what that file holds now.
+fn with_file(name: &str) -> (Account, mpsc::Receiver<net::Job>, impl Fn() -> Saved) {
+    let file = std::env::temp_dir().join(format!("banana-{name}-{}.json", std::process::id()));
+    let _ = fs::remove_file(&file);
+    let (mut account, jobs) = signed_in();
+    account.file = Some(file.clone());
+    // Something was saved a moment ago, so the next save would wait.
+    account.last_save = Some(Instant::now());
+    let read = move || {
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        let _ = fs::remove_file(&file);
+        serde_json::from_str(&text).unwrap_or_default()
+    };
+    (account, jobs, read)
+}
+
+#[test]
+fn a_like_is_on_disk_at_once() {
+    let like = |n: usize| {
+        serde_json::from_value::<PageLike>(serde_json::json!({
+            "title": format!("Song {n}"), "artist": "Band", "album": "", "source": "apple",
+            "ref": (1000 + n).to_string(), "liked": true, "at": 5
+        }))
+        .unwrap()
+    };
+    let (mut account, _jobs, on_disk) = with_file("like-at-once");
+    let mut router = router();
+    // Many likes at once: only the last batch is written, with all of them.
+    account.page(
+        PageRequest::Likes((0..MAX_PAGE_CHANGES).map(like).collect()),
+        &mut router,
+    );
+    assert_eq!(on_disk().outbox.waiting_likes(), 0);
+    account.page(PageRequest::Likes(vec![like(99)]), &mut router);
+    assert_eq!(on_disk().outbox.waiting_likes(), MAX_PAGE_CHANGES + 1);
+    // A part of the old likes writes nothing by itself (reading takes the file away). The last one brings the answer.
+    account.page(PageRequest::OldPart(vec![like(100)]), &mut router);
+    assert_eq!(on_disk().outbox.waiting_likes(), 0);
+    account.page(PageRequest::Old(true, vec![like(101)]), &mut router);
+    let saved = on_disk();
+    assert_eq!(saved.outbox.waiting_likes(), MAX_PAGE_CHANGES + 3);
+    assert!(saved.asked_old);
+}
+
+#[test]
+fn the_sync_switch_is_on_disk_at_once() {
+    let (mut account, _jobs, on_disk) = with_file("sync-at-once");
+    account.page(PageRequest::Sync(false), &mut router());
+    assert!(!on_disk().sync);
+}
+
+#[test]
+fn sync_switched_twice_leaves_the_site_with_the_newer_choice() {
+    let (mut account, jobs) = signed_in();
+    let mut router = router();
+    let now = Instant::now();
+    account.next_state = Some(now + STATE_EVERY);
+    account.page(PageRequest::Sync(false), &mut router);
+    account.step(&mut router, now);
+    let body = |job: Option<(Kind, &'static str, String, Option<String>)>| job.and_then(|j| j.3);
+    assert_eq!(body(call_of(&jobs)).as_deref(), Some(r#"{"sync":"off"}"#));
+    account.page(PageRequest::Sync(true), &mut router);
+
+    // Banana ends now: the newer choice goes after the call that is out.
+    let calls = account.last_calls();
+    assert_eq!(
+        calls.iter().map(|c| c.path).collect::<Vec<_>>(),
+        ["/api/v1/device/state"]
+    );
+    // It stays open: the same, once the first call is answered.
+    answer(&mut account, &mut router, Kind::SetSync, 200, "{}");
+    account.step(&mut router, now);
+    assert_eq!(body(call_of(&jobs)).as_deref(), Some(r#"{"sync":"on"}"#));
+    assert!(
+        account.last_calls().is_empty(),
+        "the call that is out has the last choice"
+    );
+    answer(&mut account, &mut router, Kind::SetSync, 200, "{}");
+    account.step(&mut router, now);
+    assert!(call_of(&jobs).is_none_or(|c| c.0 != Kind::SetSync));
 }
 
 #[test]

@@ -11,11 +11,22 @@
     let nextId = 0x50000000;
     // The like lists as last seen: key -> what the site may hear of the song (null until the library has it).
     let snap = null;
+    // The lists as the page started, until the first look: a like made before that is a change too. They go once the host
+    // says that nobody is signed in or Sync is off, as such likes are not for the website.
+    let atStart = null;
+    let heard = false;
+    const syncing = () => status.state === "signedIn" && !!status.sync;
     const applied = new Set();
 
     const load = () => mods || (mods = Promise.all([
         import("/js/state.js"), import("/js/actions.js"),
-    ]).then(([state, actions]) => ({ state, actions })));
+    ]).then(([state, actions]) => {
+        const m = { state, actions };
+        if (!heard || syncing()) atStart = likesNow(m);
+        // Before each save of the lists, so Banana can end or crash right after a like.
+        state.beforeWrite?.add(() => look(m));
+        return m;
+    }));
 
     function send(payload) {
         const id = nextId;
@@ -62,11 +73,34 @@
         return out;
     }
 
-    function sendChanges(doWhat, changes, extra = {}) {
-        for (let i = 0; i < changes.length || (i === 0 && doWhat === "old"); i += 50) {
-            send({ do: doWhat, ...extra, changes: changes.slice(i, i + 50) });
-            if (doWhat === "old") { doWhat = "likes"; extra = {}; }
+    // At most 50 to a message, and fewer when their names are long, so a message stays small enough for the app to take.
+    function parts(changes) {
+        const out = [];
+        let part = [], size = 0;
+        for (const change of changes) {
+            const long = JSON.stringify(change).length;
+            if (part.length === 50 || (part.length && size + long > 20000)) { out.push(part); part = []; size = 0; }
+            part.push(change);
+            size += long;
         }
+        if (part.length) out.push(part);
+        return out;
+    }
+    function sendChanges(changes) {
+        for (const part of parts(changes)) send({ do: "likes", changes: part });
+    }
+
+    // The likes from before. The app takes 240 messages at once and then 120 a second, and drops the rest without a word,
+    // so they go 50 messages at a time. The answer goes last: should Banana end on the way, the question comes again.
+    let adding = false;
+    async function addOld(changes) {
+        const list = parts(changes);
+        const last = list.pop() || [];
+        for (let i = 0; i < list.length; i++) {
+            if (i && i % 50 === 0) await new Promise((r) => setTimeout(r, 500));
+            send({ do: "oldPart", changes: list[i] });
+        }
+        send({ do: "old", on: true, changes: last });
     }
 
     // The Apple Music and SoundCloud like lists keep their newest likes only: a full list drops its oldest one by
@@ -86,18 +120,25 @@
     // Likes and unlikes made in Banana since the last look. Only keys that come and go count, so a library that
     // finishes loading sends nothing.
     async function watchLikes() {
-        if (status.state !== "signedIn" || !status.sync) { snap = null; return; }
         const m = await load().catch(() => null);
-        if (!m) return;
+        if (m) look(m);
+    }
+    function look(m) {
+        if (!syncing()) { snap = null; return; }
         const now = likesNow(m);
-        if (!snap) { snap = now; return; }
+        if (!snap) { snap = atStart || now; atStart = null; }
         const cap = Number(m.state.APPLE_LIKES_MAX) || 500;
         const changes = [];
         for (const [key, song] of now) if (!snap.has(key) && song) changes.push({ ...song, liked: true, at: song.at || Date.now() });
-        for (const [key, song] of snap) if (!now.has(key) && song && !trimmed(key, song, now, cap)) changes.push({ ...song, liked: false, at: Date.now() });
+        for (const [key, last] of snap) {
+            if (now.has(key)) continue;
+            // Last seen before the library had the song.
+            const song = last || (key.startsWith("p:") ? describe(m.state.Lib.songs.get(key.slice(2)), m.state) : null);
+            if (song && !trimmed(key, song, now, cap)) changes.push({ ...song, liked: false, at: Date.now() });
+        }
         const before = snap;
         snap = new Map([...now].map(([key, song]) => [key, song ?? before.get(key) ?? null]));
-        if (changes.length) sendChanges("likes", changes);
+        if (changes.length) sendChanges(changes);
     }
 
     const fold = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -162,7 +203,8 @@
                     .find((x) => !s.lengthMs || !x.durationMs || Math.abs(x.durationMs - s.lengthMs) <= 3000);
                 if (found) { actions.setLiked(found.id, !!like.liked); key = "p:" + found.id; }
             }
-            if (key && snap) { if (like.liked) snap.set(key, describe(state.Lib.songs.get(key.slice(2)), state) || snap.get(key) || null); else snap.delete(key); }
+            const known = snap || atStart;
+            if (key && known) { if (like.liked) known.set(key, describe(state.Lib.songs.get(key.slice(2)), state) || known.get(key) || null); else known.delete(key); }
             applied.add(seen);
             done.push(like.songId);
         }
@@ -292,11 +334,16 @@ body:has(#updateNotice:not([hidden])) #acctLeave[data-keep="tooOld"]{bottom:calc
         else if (what === "keep") { card.hidden = ""; send({ do: "keep" }); drawLeaving(); }
         else if (what === "notNow") { card.hidden = today(leaving()); drawLeaving(); }
         else if (what === "sync") send({ do: "sync", on: b.getAttribute("aria-checked") !== "true" });
-        else if (what === "notOld") send({ do: "old", on: false });
-        else if (what === "addOld") {
-            const m = await load().catch(() => null);
-            const all = m ? [...likesNow(m).values()].filter(Boolean).map((s) => ({ ...s, liked: true, at: s.at || Date.now() })) : [];
-            sendChanges("old", all, { on: true });
+        else if (what === "notOld" && !adding) send({ do: "old", on: false });
+        else if (what === "addOld" && !adding) {
+            adding = true;
+            try {
+                const m = await load().catch(() => null);
+                const all = m ? [...likesNow(m).values()].filter(Boolean).map((s) => ({ ...s, liked: true, at: s.at || Date.now() })) : [];
+                await addOld(all);
+            } finally {
+                adding = false;
+            }
         }
     }
 
@@ -877,6 +924,8 @@ second. Without steps the screen shows every frame it can for them. Under the fu
         value(next) {
             if (!next || typeof next !== "object" || typeof next.state !== "string") return;
             status = next;
+            heard = true;
+            if (!syncing()) { snap = null; atStart = null; }
             // Only test builds send it.
             if (Array.isArray(next.testHeard)) document.documentElement.dataset.accountHeard = next.testHeard.join(",");
             if (typeof next.testNow === "boolean") document.documentElement.dataset.accountNow = String(next.testNow);
@@ -900,6 +949,7 @@ second. Without steps the screen shows every frame it can for them. Under the fu
         // Should the first status get lost, the page asks again after a moment, and when Settings opens without one.
         const ask = () => { if (!status.available && Date.now() - asked > 2000) { asked = Date.now(); send({ do: "status" }); } };
         if (dialog) new MutationObserver(ask).observe(dialog, { childList: true, subtree: true });
+        load().catch(() => {});
         send({ do: "status" });
         setTimeout(() => send({ do: "status" }), 2000);
         send({ do: "tz", minutes: Math.max(-840, Math.min(840, -new Date().getTimezoneOffset())) });

@@ -176,6 +176,8 @@ pub enum PageRequest {
     Keep,
     /// The answer to "Also add the songs you already like?", with those likes when the answer is yes.
     Old(bool, Vec<PageLike>),
+    /// Some of those likes, when they don't fit one message. The last of them come with [`PageRequest::Old`].
+    OldPart(Vec<PageLike>),
     Likes(Vec<PageLike>),
     /// Site likes the page is done with, by the site's song id: put in Banana's own lists, or with no place on this PC.
     Applied(Vec<String>),
@@ -331,6 +333,7 @@ pub fn page_request(body: &str) -> Option<PageRequest> {
         ("old", Some(add), changes, None, None) => {
             Some(PageRequest::Old(add, changes.unwrap_or_default()))
         }
+        ("oldPart", None, Some(changes), None, None) => Some(PageRequest::OldPart(changes)),
         ("likes", None, Some(changes), None, None) => Some(PageRequest::Likes(changes)),
         ("applied", None, None, Some(ids), None)
             if ids.len() <= INCOMING_PER_STATUS && ids.iter().all(|id| site_id(id)) =>
@@ -544,6 +547,8 @@ pub struct Account {
     next_likes_down: Option<Instant>,
     next_state: Option<Instant>,
     sync_told: bool,
+    /// The choice in the last call that tells the site about Sync.
+    sync_sent: Option<bool>,
     /// The website said no to "Keep my account", so asking again is no use.
     keep_refused: bool,
     tracker: Option<ListenId>,
@@ -707,6 +712,7 @@ impl Account {
             next_likes_down: None,
             next_state: None,
             sync_told: true,
+            sync_sent: None,
             keep_refused: false,
             tracker: None,
             following: None,
@@ -848,6 +854,7 @@ impl Account {
                 }
                 self.sync_told = false;
                 self.dirty = true;
+                self.save(now, true);
             }
             PageRequest::Sync(_) => {}
             // Also with Sync off: the listener asks for this call. Pressed again, it doesn't wait for the next try.
@@ -866,9 +873,22 @@ impl Account {
                     self.likes(likes, now);
                 }
                 self.dirty = true;
+                // The last part of the old likes: on disk with the answer, so the question is gone only when they are safe.
+                self.save(now, true);
             }
             PageRequest::Old(..) => {}
-            PageRequest::Likes(likes) => self.likes(likes, now),
+            // Not written at once: that would be the whole file for every part. `step` writes it every few seconds, and
+            // until the last part is saved with the answer, the question comes again.
+            PageRequest::OldPart(likes) => self.likes(likes, now),
+            PageRequest::Likes(likes) => {
+                // On disk before the like itself is. A full batch comes from many likes at once: the last batch saves them
+                // all.
+                let last = likes.len() < MAX_PAGE_CHANGES;
+                self.likes(likes, now);
+                if last {
+                    self.save(now, true);
+                }
+            }
             PageRequest::Applied(ids) => {
                 self.saved.incoming.retain(|i| !ids.contains(&i.song_id));
                 self.dirty = true;
@@ -1289,7 +1309,8 @@ impl Account {
                     self.keep_refused = false;
                 }
                 if kind == Kind::SetSync {
-                    self.sync_told = true;
+                    // Switched again while the call was out: the site gets the newer choice next.
+                    self.sync_told = self.sync_sent.take() == Some(self.saved.sync);
                 }
                 // Only "everyone" and "friends" let the song playing now go; anything else, or none, keeps it here.
                 self.share_now = matches!(
@@ -1682,6 +1703,7 @@ impl Account {
             ));
         }
         if !self.sync_told {
+            self.sync_sent = Some(self.saved.sync);
             return self.send(net::Job::call(
                 Kind::SetSync,
                 "PUT",
@@ -2108,7 +2130,8 @@ impl Account {
         if self.now_shared.take().is_some() {
             add("DELETE", "/api/v1/me/now", None);
         }
-        if !self.sync_told && !self.sending(Kind::SetSync) {
+        let sent = self.sending(Kind::SetSync) && self.sync_sent == Some(self.saved.sync);
+        if !self.sync_told && !sent {
             add("PUT", "/api/v1/device/state", Some(self.sync_body()));
         }
         if self.mash.close_call().is_some() || self.sending(Kind::MashOpen) {
