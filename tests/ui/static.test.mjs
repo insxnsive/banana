@@ -1,6 +1,7 @@
 // Static rules for the shipped page files under ui/. The desktop serves them with
 // script-src 'self' and style-src 'self', so nothing inline may appear, and the page never
-// changes its own URL (the desktop only accepts https://banana.localhost/).
+// changes its own URL (the desktop only accepts the root of its own origin, UI_ORIGIN in
+// crates/banana-ipc/src/bridge.rs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';

@@ -1,7 +1,8 @@
-(() => {
+// A function of the page's origin. bridge.rs adds the call, with the origin of the system it is built for.
+((origin) => {
     "use strict";
 
-    if (location.origin !== "https://banana.localhost") {
+    if (location.origin !== origin) {
         return;
     }
 
@@ -79,4 +80,4 @@
         writable: false,
         value: Object.freeze(api)
     });
-})();
+})

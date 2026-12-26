@@ -4,8 +4,25 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-pub const UI_ORIGIN: &str = "https://banana.localhost";
-pub const BRIDGE_INIT_SCRIPT: &str = include_str!("bridge.js");
+/// The origin the web view gives a page served under the `banana` scheme. WebView2 turns the scheme into an `https`
+/// host; WKWebView keeps it. Everything that checks the page's address takes it from here.
+#[cfg(not(target_os = "macos"))]
+macro_rules! ui_origin {
+    () => {
+        "https://banana.localhost"
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! ui_origin {
+    () => {
+        "banana://localhost"
+    };
+}
+
+pub const UI_ORIGIN: &str = ui_origin!();
+/// `bridge.js` is a function of the page's origin; the script ends with its call.
+pub const BRIDGE_INIT_SCRIPT: &str =
+    concat!(include_str!("bridge.js"), "(\"", ui_origin!(), "\");\n");
 
 const TOKEN: u64 = 1_000;
 const BURST: u64 = 240 * TOKEN;

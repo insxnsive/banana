@@ -67,13 +67,12 @@ pub fn close_action(tray_present: bool, keep_in_tray: bool) -> CloseOutcome {
     on_window_close(tray_present && keep_in_tray)
 }
 
-#[cfg(windows)]
-pub use windows_only::*;
+#[cfg(any(windows, target_os = "macos"))]
+pub use controls::*;
 
-#[cfg(windows)]
-mod windows_only {
+#[cfg(any(windows, target_os = "macos"))]
+mod controls {
     use crate::media::{KeyGate, MediaSync};
-    use crate::tray::tray_to_wire;
     use banana_core::ids::EntryId;
     use banana_core::session::QueueSnapshot;
     use banana_ipc::TrayActionWire;
@@ -98,6 +97,19 @@ mod windows_only {
             TrayAction::ShowWindow => TrayRoute::ShowWindow,
             TrayAction::Quit => TrayRoute::Quit,
             other => TrayRoute::Core(tray_to_wire(other)),
+        }
+    }
+
+    /// Maps a tray action to its IPC wire name.
+    pub fn tray_to_wire(action: TrayAction) -> TrayActionWire {
+        match action {
+            TrayAction::ShowWindow => TrayActionWire::ShowWindow,
+            TrayAction::PlayPause => TrayActionWire::PlayPause,
+            TrayAction::Next => TrayActionWire::Next,
+            TrayAction::Previous => TrayActionWire::Previous,
+            TrayAction::ToggleShuffle => TrayActionWire::ToggleShuffle,
+            TrayAction::CycleRepeat => TrayActionWire::CycleRepeat,
+            TrayAction::Quit => TrayActionWire::Quit,
         }
     }
 
@@ -236,7 +248,7 @@ mod windows_only {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 pub(crate) mod tests {
     use super::*;
     use banana_core::ids::{CatalogId, EntryId, TrackIdentity};
@@ -439,6 +451,22 @@ pub(crate) mod tests {
             !closed_from_outside(false, true, true),
             "the tray setting decides"
         );
+    }
+
+    #[test]
+    fn t_tray_actions_map_to_their_wire_names() {
+        let cases = [
+            (TrayAction::ShowWindow, TrayActionWire::ShowWindow),
+            (TrayAction::PlayPause, TrayActionWire::PlayPause),
+            (TrayAction::Next, TrayActionWire::Next),
+            (TrayAction::Previous, TrayActionWire::Previous),
+            (TrayAction::ToggleShuffle, TrayActionWire::ToggleShuffle),
+            (TrayAction::CycleRepeat, TrayActionWire::CycleRepeat),
+            (TrayAction::Quit, TrayActionWire::Quit),
+        ];
+        for (action, wire) in cases {
+            assert_eq!(tray_to_wire(action), wire);
+        }
     }
 
     #[test]

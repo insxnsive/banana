@@ -4,7 +4,7 @@ The page and the Rust side talk only through JSON messages. The types live in `c
 
 ## Messages
 
-**From the page.** `crates/banana-ipc/src/bridge.js` is injected into the page before it loads, and only runs on the page's own origin, `https://banana.localhost`. It defines a frozen `window.banana` object with one method per allowed operation. A call such as `window.banana.next()` posts this envelope through `window.ipc.postMessage`:
+**From the page.** `crates/banana-ipc/src/bridge.js` is injected into the page before it loads, and only runs on the page's own origin: `https://banana.localhost` on Windows, `banana://localhost` on macOS. `UI_ORIGIN` in `bridge.rs` beside it holds that address for the build's system, and Rust passes it to the script. The script defines a frozen `window.banana` object with one method per allowed operation. A call such as `window.banana.next()` posts this envelope through `window.ipc.postMessage`:
 
 ```json
 {"v": 1, "id": 7, "sender": "ui", "op": "next", "payload": {}}

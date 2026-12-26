@@ -30,9 +30,11 @@ pub mod listen;
 pub mod listener;
 mod lyrics_index;
 mod lyrics_worker;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod media;
 mod online_lyrics;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod responses;
 pub mod roots;
 pub mod self_update;
 pub mod shell;

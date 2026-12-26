@@ -1,7 +1,7 @@
 use crate::core_thread::{CoreHandle, CoreMsg};
 use banana_ipc::{
     IpcError, MAX_FRAME_BYTES, OpName, Outbound, PROTOCOL_VERSION, RateLimiter, Reject, Sender,
-    admit,
+    UI_ORIGIN, admit,
 };
 use banana_os::Frame;
 use serde::Deserialize;
@@ -14,14 +14,13 @@ use std::{
     time::Instant,
 };
 
-const DELIVERY_URL: &str = "https://banana.localhost/";
-
+/// Only the page itself, the root of its origin, gets messages.
 pub fn is_delivery_url(url: &str) -> bool {
-    url == DELIVERY_URL
+    url.strip_suffix('/') == Some(UI_ORIGIN)
 }
 
 pub fn guard_delivery_script(script: &str) -> String {
-    format!(r#"if (window.location.href === "{DELIVERY_URL}") {{ {script} }}"#)
+    format!(r#"if (window.location.href === "{UI_ORIGIN}/") {{ {script} }}"#)
 }
 
 /// The local `windowTheme` payload: the page's current light/dark choice for the native window frame, `black` while

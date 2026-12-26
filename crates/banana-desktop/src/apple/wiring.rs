@@ -336,9 +336,9 @@ fn start(spec: SpawnSpec, art: Arc<MemoryArt>, core: Sender<CoreMsg>) -> Option<
         tx.clone(),
     );
     // A release build has no console: without the file, why a list or a cover failed would be gone.
-    let diag = std::env::var_os("LOCALAPPDATA").map(|local| {
+    let diag = config::base_data_directory().map(|base| {
         DiagLog::new(&config::app_data_directory(
-            Path::new(&local),
+            &base,
             std::env::var_os("BANANA_DATA_DIR").as_deref(),
             cfg!(feature = "cdp-test"),
         ))

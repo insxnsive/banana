@@ -28,7 +28,6 @@
 //! tray handler and its dispatch closure.
 
 use banana_core::session::QueueSnapshot;
-use banana_ipc::TrayActionWire;
 use banana_os::{TRAY_MENU_ITEMS, TrayAction, tray_menu_id_to_action};
 use std::sync::Arc;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -308,19 +307,6 @@ pub fn menu_entries() -> impl Iterator<Item = (&'static str, &'static str)> {
     TRAY_MENU_ITEMS.iter().map(|(id, label, _)| (*id, *label))
 }
 
-/// Maps a tray action to its IPC wire name.
-pub fn tray_to_wire(action: TrayAction) -> TrayActionWire {
-    match action {
-        TrayAction::ShowWindow => TrayActionWire::ShowWindow,
-        TrayAction::PlayPause => TrayActionWire::PlayPause,
-        TrayAction::Next => TrayActionWire::Next,
-        TrayAction::Previous => TrayActionWire::Previous,
-        TrayAction::ToggleShuffle => TrayActionWire::ToggleShuffle,
-        TrayAction::CycleRepeat => TrayActionWire::CycleRepeat,
-        TrayAction::Quit => TrayActionWire::Quit,
-    }
-}
-
 /// A left button release on the icon shows the window. Everything else is ignored.
 pub fn tray_event_to_action(event: &TrayIconEvent) -> Option<TrayAction> {
     match event {
@@ -556,22 +542,6 @@ mod tests {
             rect: Rect::default(),
             button,
             button_state,
-        }
-    }
-
-    #[test]
-    fn t_tray_actions_map_to_their_wire_names() {
-        let cases = [
-            (TrayAction::ShowWindow, TrayActionWire::ShowWindow),
-            (TrayAction::PlayPause, TrayActionWire::PlayPause),
-            (TrayAction::Next, TrayActionWire::Next),
-            (TrayAction::Previous, TrayActionWire::Previous),
-            (TrayAction::ToggleShuffle, TrayActionWire::ToggleShuffle),
-            (TrayAction::CycleRepeat, TrayActionWire::CycleRepeat),
-            (TrayAction::Quit, TrayActionWire::Quit),
-        ];
-        for (action, wire) in cases {
-            assert_eq!(tray_to_wire(action), wire);
         }
     }
 

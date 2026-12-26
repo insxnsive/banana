@@ -5,7 +5,8 @@ use std::{
 
 pub const CUSTOM_SCHEME: &str = "banana";
 pub const INITIAL_URL: &str = "banana://localhost/";
-pub const UI_ORIGIN: &str = "https://banana.localhost";
+/// The page's origin as the web view reports it, which differs per system. `banana-ipc` holds the only copy.
+pub use banana_ipc::UI_ORIGIN;
 pub const ORIGIN_ALLOWLIST: &[&str] = &[UI_ORIGIN];
 pub const WINDOW_CLASS: &str = "Banana.Main";
 pub const WINDOW_TITLE: &str = "Banana";
@@ -114,7 +115,7 @@ pub fn serve_ui_asset(method: &str, uri: &str) -> (u16, UiHeaders, &'static [u8]
 }
 
 pub fn is_navigation_allowed(uri: &str) -> bool {
-    uri == "https://banana.localhost/"
+    uri.strip_suffix('/') == Some(UI_ORIGIN)
 }
 
 pub fn is_new_window_allowed(_uri: &str) -> bool {
@@ -214,18 +215,37 @@ where
     Ok(())
 }
 
-/// Where Banana keeps its own files (`prefs.json`, `library.json`):
-/// `%LOCALAPPDATA%\Banana`. Test builds (`allow_override`, the `cdp-test`
-/// feature) may point `BANANA_DATA_DIR` at another absolute folder so a test
-/// run never touches the real settings. A relative override is ignored.
+/// The folder that holds Banana's own one: `%LOCALAPPDATA%` on Windows, `~/Library/Application Support` on macOS.
+/// `None` when the system gives no full path, because a relative one would follow wherever Banana was started.
+pub fn base_data_directory() -> Option<PathBuf> {
+    base_data_from(if cfg!(target_os = "macos") {
+        std::env::home_dir()
+    } else {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    })
+}
+
+/// [`base_data_directory`] from what the system said: the home folder on macOS, the folder itself elsewhere.
+pub(crate) fn base_data_from(system: Option<PathBuf>) -> Option<PathBuf> {
+    let folder = system.filter(|path| path.is_absolute())?;
+    Some(if cfg!(target_os = "macos") {
+        folder.join("Library").join("Application Support")
+    } else {
+        folder
+    })
+}
+
+/// Where Banana keeps its own files (`prefs.json`, `library.json`): `Banana` in `base`, the folder of
+/// [`base_data_directory`]. Test builds (`allow_override`, the `cdp-test` feature) may point `BANANA_DATA_DIR` at
+/// another absolute folder so a test run never touches the real settings. A relative override is ignored.
 pub fn app_data_directory(
-    local_app_data: &Path,
+    base: &Path,
     override_dir: Option<&std::ffi::OsStr>,
     allow_override: bool,
 ) -> PathBuf {
     match override_dir.map(Path::new) {
         Some(dir) if allow_override && dir.is_absolute() => dir.to_path_buf(),
-        _ => local_app_data.join("Banana"),
+        _ => base.join("Banana"),
     }
 }
 

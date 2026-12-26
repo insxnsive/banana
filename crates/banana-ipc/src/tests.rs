@@ -471,23 +471,42 @@ fn player_configure_rejects_oversize_developer_token() {
     );
 }
 
+/// The page's origin on Windows and on macOS.
+const HTTPS_ORIGIN: &str = "https://banana.localhost";
+const SCHEME_ORIGIN: &str = "banana://localhost";
+
 #[test]
 fn bridge_origin_is_checked_before_size_and_rate() {
+    let (own, other) = if cfg!(target_os = "macos") {
+        (SCHEME_ORIGIN, HTTPS_ORIGIN)
+    } else {
+        (HTTPS_ORIGIN, SCHEME_ORIGIN)
+    };
+    let pages = |origin: &str| ["", "/", "/path"].map(|path| format!("{origin}{path}"));
     let mut limiter = RateLimiter::new();
-    for uri in [
-        "https://banana.localhost",
-        "https://banana.localhost/",
-        "https://banana.localhost/path",
-    ] {
-        assert!(admit(uri, "", &mut limiter, 0).is_ok());
+    for uri in pages(own) {
+        assert!(admit(&uri, "", &mut limiter, 0).is_ok(), "{uri}");
     }
     let oversize = "a".repeat(MAX_FRAME_BYTES + 1);
+    // Each system takes its own origin only, never the other one's.
+    for uri in pages(other) {
+        assert_eq!(
+            admit(&uri, &oversize, &mut limiter, 0),
+            Err(Reject::Origin),
+            "{uri}"
+        );
+    }
     for uri in [
         "https://banana.localhost.evil.com/",
         "https://banana.localhost:443/",
         "https://banana.localhost@evil.com/",
         "https://banana.evil.com/",
         "http://banana.localhost/",
+        "banana://localhost.evil.com/",
+        "banana://localhost:443/",
+        "banana://localhost@evil.com/",
+        "banana://evil.com/",
+        "BANANA://localhost/",
         "null",
         "",
     ] {
@@ -497,6 +516,16 @@ fn bridge_origin_is_checked_before_size_and_rate() {
             "{uri}"
         );
     }
+}
+
+/// `bridge.js` alone defines nothing: the page has a bridge only because the script ends with this call.
+#[test]
+fn bridge_script_ends_with_the_call_that_passes_the_origin() {
+    let source = include_str!("bridge.js");
+    assert!(source.trim_end().ends_with("})"));
+    assert!(!source.contains("://"), "the origin comes from outside");
+    let call = BRIDGE_INIT_SCRIPT.strip_prefix(source).unwrap();
+    assert_eq!(call, format!("(\"{UI_ORIGIN}\");\n"));
 }
 
 #[test]
