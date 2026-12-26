@@ -3921,6 +3921,7 @@ fn an_add_on_track_queues_only_from_a_search_and_plays_through_the_add_on() {
         credits: Vec::new(),
         dates: Vec::new(),
         failed: false,
+        problem: None,
     }]);
     router.relay(play(&claimed));
     let current = |router: &Router| match router.snapshot() {

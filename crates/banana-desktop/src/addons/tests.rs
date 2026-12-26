@@ -904,6 +904,7 @@ fn a_full_answer_with_the_longest_fields_loses_tracks_from_the_end_until_the_pag
             credits: Vec::new(),
             dates: Vec::new(),
             failed: false,
+            problem: None,
         })
         .unwrap_err(),
         banana_ipc::IpcError::TooLarge
@@ -1601,6 +1602,9 @@ mod library_tests;
 
 #[path = "lookup_tests.rs"]
 mod lookup_tests;
+
+#[path = "refused_tests.rs"]
+mod refused_tests;
 
 fn with_account(message: &Value, account: impl FnOnce(u64) -> Value) -> Vec<Value> {
     let answer = match message["type"].as_str() {

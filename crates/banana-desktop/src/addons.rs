@@ -430,6 +430,10 @@ struct Running {
 /// How long Banana's own reads of a service wait after it asked to slow down: as long as Home waits.
 const LIMIT_REST: Duration = Duration::from_secs(5 * 60);
 
+/// How soon after one question about a refused sign-in the next may go out. An add-on that refuses and then says it is
+/// signed in would otherwise keep Banana and the page going round.
+const DOUBT_PAUSE: Duration = Duration::from_secs(10);
+
 struct Pending {
     request: Request,
     until: Instant,
@@ -499,6 +503,10 @@ struct Account {
     retry_at: Option<Instant>,
     /// How many of [`RESTORE_PAUSES`] were used in this run.
     retries: usize,
+    /// The add-on answered a request with `signedOut` while its account shows signed in, and was asked which it is.
+    doubted: bool,
+    /// When it was last asked for that reason.
+    doubt_asked: Option<Instant>,
 }
 
 #[derive(Clone, Copy)]
@@ -744,8 +752,50 @@ impl Running {
         }
     }
 
-    /// What to tell the page about a page request the add-on answered with `code`. An add-on has no code for "nobody is
-    /// signed in", so a failure without a reason of its own is put down to that when it is the case.
+    /// The add-on answered a request with `signedOut` while its account shows signed in. One such answer signs nobody out:
+    /// the add-on is asked for its account, and that answer decides. The add-on knows it without asking its service. True
+    /// when it could not be asked.
+    ///
+    /// SoundCloud's add-on is left alone: it keeps a refused session until the user disconnects, as its lists say, and is
+    /// searched without one.
+    fn doubt_sign_in(&mut self, now: Instant) -> bool {
+        let asking = self.asking_account();
+        match &mut self.account {
+            Some(account)
+                if account.view.state == AccountState::SignedIn && self.source != "soundcloud" =>
+            {
+                account.doubted = true;
+            }
+            _ => return false,
+        }
+        !asking && self.ask_in_doubt(now)
+    }
+
+    /// Asks about an account in doubt, at most once in [`DOUBT_PAUSE`]; [`Addons::tick`] asks when that is over. True when
+    /// it could not be asked.
+    fn ask_in_doubt(&mut self, now: Instant) -> bool {
+        let Some(account) = self.account.as_mut().filter(|account| {
+            account.doubted
+                && account
+                    .doubt_asked
+                    .is_none_or(|at| now.saturating_duration_since(at) >= DOUBT_PAUSE)
+        }) else {
+            return false;
+        };
+        account.doubt_asked = Some(now);
+        self.ask_account(AccountAction::Status, now);
+        !self.asking_account() && self.take_doubt()
+    }
+
+    /// Whether the account was in doubt. The page then gets the account again, also when it is as before.
+    fn take_doubt(&mut self) -> bool {
+        self.account
+            .as_mut()
+            .is_some_and(|account| std::mem::take(&mut account.doubted))
+    }
+
+    /// What to tell the page about a request the add-on answered with `code`. A failure without a reason of its own is put
+    /// down to nobody being signed in when that is the case.
     fn browse_problem(&self, code: ErrorCode) -> Option<BrowseProblem> {
         match code {
             ErrorCode::Offline => Some(BrowseProblem::Offline),
@@ -844,7 +894,7 @@ fn is_gone(dir: &Path, id: &str) -> bool {
         && !install::is_set_aside(dir, id)
 }
 
-fn failed_search(source: &str, query_id: u32) -> Outbound {
+fn failed_search(source: &str, query_id: u32, problem: Option<BrowseProblem>) -> Outbound {
     Outbound::ProviderSearchResults {
         source: source.to_owned(),
         query_id,
@@ -852,6 +902,7 @@ fn failed_search(source: &str, query_id: u32) -> Outbound {
         credits: Vec::new(),
         dates: Vec::new(),
         failed: true,
+        problem,
     }
 }
 
@@ -1833,7 +1884,17 @@ impl Addons {
                 },
                 now,
             ),
-            AddonMessage::Error { id: request, .. } if self.play_error(&id, request) => Vec::new(),
+            AddonMessage::Error {
+                id: request, code, ..
+            } if self.play_error(&id, request) => {
+                let settled = code == ErrorCode::SignedOut
+                    && self
+                        .slots
+                        .get_mut(&id)
+                        .and_then(|slot| slot.running.as_mut())
+                        .is_some_and(|running| running.doubt_sign_in(now));
+                if settled { self.views() } else { Vec::new() }
+            }
             AddonMessage::Error {
                 id: request, code, ..
             } => self.answer(&id, request, Reply::Error(code), now),
@@ -1905,7 +1966,8 @@ impl Addons {
                 };
                 match pending.request {
                     Request::Search(query_id) => {
-                        out.push(failed_search(&running.source, query_id));
+                        let why = Some(BrowseProblem::TimedOut);
+                        out.push(failed_search(&running.source, query_id, why));
                     }
                     Request::Catalog(query_id) => {
                         out.push(failed_catalog(&running.source, query_id));
@@ -1949,6 +2011,7 @@ impl Addons {
                         out.push(failed_home(&running.source, query_id, shelf, why));
                     }
                     Request::Account { action, epoch } => {
+                        changed |= running.take_doubt();
                         if let Some(account) = &mut running.account
                             && account.epoch == epoch
                         {
@@ -1983,6 +2046,9 @@ impl Addons {
             }
             out.extend(Self::send_waiting(running, now));
             out.extend(Self::send_waiting_catalog(running, now));
+            if !running.asking_account() {
+                changed |= running.ask_in_doubt(now);
+            }
             let asking = running.asking_account();
             if let Some(account) = &mut running.account
                 && let Some(wait) = account.wait
@@ -2901,7 +2967,7 @@ impl Addons {
                     && running.capabilities.contains(&Capability::Search)
             })
         }) else {
-            return vec![failed_search(source, query_id)];
+            return vec![failed_search(source, query_id, Some(BrowseProblem::Off))];
         };
         if running.can_search() {
             return Self::send_search(running, query_id, query, now);
@@ -2909,7 +2975,7 @@ impl Addons {
         // A search is out or the add-on is full: this search waits, and replaces (fails) an older one that was waiting.
         let replaced = running.waiting.replace((query_id, query));
         replaced
-            .map(|(old, _)| failed_search(source, old))
+            .map(|(old, _)| failed_search(source, old, None))
             .into_iter()
             .collect()
     }
@@ -3183,7 +3249,7 @@ impl Addons {
         if running.send(Request::Search(query_id), message, now) {
             Vec::new()
         } else {
-            vec![failed_search(&running.source, query_id)]
+            vec![failed_search(&running.source, query_id, None)]
         }
     }
 
@@ -3235,6 +3301,8 @@ impl Addons {
             }
             (_, reply) => reply,
         };
+        let about_account = matches!(asked, Request::Account { .. } | Request::Token { .. });
+        let refused = !about_account && matches!(reply, Reply::Error(ErrorCode::SignedOut));
         if matches!(reply, Reply::Error(ErrorCode::RateLimited)) {
             running.limited(now);
         }
@@ -3277,8 +3345,12 @@ impl Addons {
                     out.extend(covers.start(&source, query_id, &wanted, &self.sink));
                 }
             }
-            (Request::Search(query_id), Reply::Error(_)) => {
-                out.push(failed_search(&source, query_id));
+            (Request::Search(query_id), Reply::Error(code)) => {
+                // Signed out only when the add-on says so: SoundCloud is searched without an account.
+                let problem = running.browse_problem(code).filter(|problem| {
+                    *problem != BrowseProblem::SignedOut || code == ErrorCode::SignedOut
+                });
+                out.push(failed_search(&source, query_id, problem));
             }
             (
                 Request::Catalog(query_id),
@@ -3724,9 +3796,14 @@ impl Addons {
             }
             None => {}
         }
+        let settled = if refused {
+            running.doubt_sign_in(now)
+        } else {
+            about_account && !running.asking_account() && running.take_doubt()
+        };
         out.extend(Self::send_waiting(running, now));
         out.extend(Self::send_waiting_catalog(running, now));
-        if before != running.account.as_ref().map(|account| account.view.clone()) {
+        if settled || before != running.account.as_ref().map(|account| account.view.clone()) {
             out.extend(self.views());
         }
         out
@@ -3855,6 +3932,7 @@ fn fit_results(source: String, query_id: u32, tracks: &[Listed]) -> Outbound {
             credits,
             dates,
             failed: false,
+            problem: None,
         }
     };
     let fits = |count: usize| banana_ipc::encode(&message(&tracks[..count])).is_ok();
@@ -4071,7 +4149,9 @@ fn fail_open(running: &mut Running, looked: &mut Vec<(u32, Looked)>) -> Vec<Outb
     let mut out: Vec<Outbound> = std::mem::take(&mut running.pending)
         .into_values()
         .filter_map(|pending| match pending.request {
-            Request::Search(query_id) => Some(failed_search(&source, query_id)),
+            Request::Search(query_id) => {
+                Some(failed_search(&source, query_id, Some(BrowseProblem::Off)))
+            }
             Request::Catalog(query_id) => Some(failed_catalog(&source, query_id)),
             Request::Artist(query_id) => {
                 Some(failed_artist(&source, query_id, Some(BrowseProblem::Off)))
@@ -4108,7 +4188,7 @@ fn fail_open(running: &mut Running, looked: &mut Vec<(u32, Looked)>) -> Vec<Outb
         running
             .waiting
             .take()
-            .map(|(query_id, _)| failed_search(&source, query_id)),
+            .map(|(query_id, _)| failed_search(&source, query_id, Some(BrowseProblem::Off))),
     );
     out.extend(
         running

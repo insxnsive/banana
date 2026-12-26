@@ -489,7 +489,7 @@ pub enum ErrorCode {
     NotFound,
     Unsupported,
     Failed,
-    /// Nobody is signed in, or the service no longer takes the sign-in. Only in answer to `library`.
+    /// Nobody is signed in, or the service no longer takes the sign-in.
     SignedOut,
 }
 

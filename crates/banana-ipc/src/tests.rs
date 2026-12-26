@@ -4365,11 +4365,27 @@ fn addons_and_provider_results_have_stable_wire_names() {
         credits: vec![Vec::new()],
         dates: vec![None],
         failed: true,
+        problem: None,
     };
     assert_eq!(
         serde_json::to_value(&results).unwrap(),
         json!({"op": "providerSearchResults",
             "payload": {"source": "soundcloud", "query_id": 4, "tracks": [], "failed": true}})
+    );
+    // Why it failed, when that is known.
+    let refused = Outbound::ProviderSearchResults {
+        source: "spotify".into(),
+        query_id: 5,
+        tracks: Vec::new(),
+        credits: Vec::new(),
+        dates: Vec::new(),
+        failed: true,
+        problem: Some(BrowseProblem::SignedOut),
+    };
+    assert_eq!(
+        serde_json::to_value(&refused).unwrap(),
+        json!({"op": "providerSearchResults", "payload": {"source": "spotify", "query_id": 5, "tracks": [],
+            "failed": true, "problem": "signedOut"}})
     );
     // The answer to the lookup of a kept song: the song, or null with why.
     assert_eq!(
@@ -4420,6 +4436,7 @@ fn addons_and_provider_results_have_stable_wire_names() {
             credits: Vec::new(),
             dates: vec![day("2013", false), None, day("2024-05-01", true)],
             failed: false,
+            problem: None,
         })
         .unwrap(),
         json!({"op": "providerSearchResults",

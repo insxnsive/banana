@@ -228,6 +228,8 @@ fn a_page_that_fails_says_why_and_a_late_or_stopped_one_does_too() {
         let out = harness.until(|out| library_of(out, query).is_some());
         assert_eq!(problem_of(&out, query), why, "{code}");
     }
+    // SoundCloud's add-on keeps a refused session until the user disconnects, so it isn't asked about it.
+    assert_eq!(*harness.spy.account_actions.lock().unwrap(), ["status"]);
     // A slow list takes no place from a search, and it is only given up after its own time.
     for query in 5..9 {
         assert!(ask_library(&mut harness, query, LibraryList::Likes, Some("slow")).is_empty());

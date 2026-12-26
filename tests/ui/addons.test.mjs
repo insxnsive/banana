@@ -80,6 +80,94 @@ test('search says that a stopped add-on stopped, and offers the restart from Set
  resetAddons();
 });
 
+test('search does not ask a signed out add-on, says it is not connected where it was picked or nothing was found, and asks again signed in', async () => {
+ resetAddons();
+ loadLibrary({artists: [], albums: [], songs: [], playlists: []});
+ setRoute({name: 'search', q: 'paper kites'});
+ const sent = [];
+ let id = 900;
+ const spotify = state => ({id: 'spotify-librespot', name: 'Spotify', version: '1.0.0', source: 'spotify', capabilities: ['search', 'account'], state: 'on', official: true, account: {state, display: ''}});
+ const line = /<p class="scmsg">Spotify isn&#39;t connected\. <button class="textlink" data-act="appleSettings">Open Settings<\/button><\/p>/;
+ await withBridge({providerSearch: payload => { sent.push(payload.source); return ++id; }}, async () => {
+  for (const state of ['signedOut', 'signingIn']) {
+   onAddons({addons: [spotify(state)]});
+   selectSource('all');
+   assert.match(viewSearch('paper kites'), /<div class="findEmpty"><h2>No results for .*<p class="scmsg">Spotify isn&#39;t connected\..*<\/div>/s, state + ': nothing was found, so it says why Spotify had nothing');
+   selectSource('spotify');
+   const html = viewSearch('paper kites');
+   assert.match(html, line, state);
+   assert.doesNotMatch(html, /Could not reach|Searching Spotify|can't search/, state);
+  }
+  assert.deepEqual(sent, [], 'a signed out add-on is not asked');
+  selectSource('all');
+  for (const q of ['year:1901', 'lyrics:paper kites']) {
+   setRoute({name: 'search', q});
+   assert.doesNotMatch(viewSearch(q), /isn&#39;t connected\. <button class="textlink"[^]*Spotify|Spotify isn&#39;t connected/, q + ': no service is asked for it');
+  }
+  setRoute({name: 'search', q: 'paper kites'});
+  onAddons({addons: [spotify('signedOut'), {...spotify('signedIn'), id: 'soundcloud-web', name: 'SoundCloud', source: 'soundcloud'}]});
+  assert.match(viewSearch('paper kites'), /Searching SoundCloud/);
+  assert.doesNotMatch(viewSearch('paper kites'), /isn&#39;t connected/, 'still searching: nothing is known to be missing yet');
+  onAddons({addons: [{...spotify('signedOut'), id: 'mytunes', name: 'My Tunes', source: 'mytunes', official: false}]});
+  assert.doesNotMatch(viewSearch('paper kites'), /All sources isn&#39;t connected/, 'a copied add-on goes by its own name');
+  assert.match(viewSearch('paper kites'), /<p class="scmsg">mytunes isn&#39;t connected\./i);
+  loadLibrary({artists: [], albums: [], songs: [{id: 's1', title: 'Paper Kites', artistId: null, albumId: null, durationMs: 40000}], playlists: []});
+  selectSource('all');
+  assert.doesNotMatch(viewSearch('paper kites'), /isn&#39;t connected/, 'with results on screen the line stays away');
+  onAddons({addons: [spotify('signedIn')]});
+  selectSource('spotify');
+  viewSearch('paper kites');
+  await new Promise(resolve => setTimeout(resolve, 800));
+  assert.deepEqual(sent, ['spotify'], 'signed in, it is asked');
+  onProviderSearchResults({source: 'spotify', query_id: id, tracks: [], failed: true});
+  assert.match(viewSearch('paper kites'), /Could not reach Spotify\. <button data-act="providerSearchRetry"/, 'a real failure keeps its line');
+ });
+ selectSource('all');
+ resetAddons();
+});
+
+test('a sign-in that is refused in the middle of a session is said like a missing one, and a hiccup keeps its line', async () => {
+ resetAddons();
+ loadLibrary({artists: [], albums: [], songs: [], playlists: []});
+ const sent = [];
+ let id = 950;
+ const spotify = state => ({id: 'spotify-librespot', name: 'Spotify', version: '1.0.0', source: 'spotify', capabilities: ['search', 'account'], state: 'on', official: true, account: {state, display: ''}});
+ const signedOut = /<p class="scmsg">Spotify isn&#39;t connected\. <button class="textlink" data-act="appleSettings">Open Settings<\/button><\/p>/;
+ const again = /Could not reach Spotify\. <button data-act="providerSearchRetry"/;
+ const search = async q => { setRoute({name: 'search', q}); viewSearch(q); await new Promise(resolve => setTimeout(resolve, 800)); return viewSearch(q); };
+ const fails = problem => onBridge({op: 'providerSearchResults', payload: {source: 'spotify', query_id: id, tracks: [], failed: true, ...(problem && {problem})}});
+ await withBridge({providerSearch: payload => { sent.push(payload.query); return ++id; }}, async () => {
+  onAddons({addons: [spotify('signedIn')]});
+  selectSource('spotify');
+  for (const [q, problem] of [['one', undefined], ['two', 'offline'], ['three', 'rateLimited']]) {
+   assert.match(await search(q), /Searching Spotify/);
+   fails(problem);
+   assert.match(viewSearch(q), again, q + ': the sign-in is fine, so it can be tried again');
+  }
+  await search('four');
+  fails('signedOut');
+  assert.match(viewSearch('four'), signedOut, 'said at once, before the account is settled');
+  assert.doesNotMatch(viewSearch('four'), /Could not reach/);
+  selectSource('all');
+  assert.match(viewSearch('four'), /<h2>No results for .*Spotify isn&#39;t connected\./s);
+  selectSource('spotify');
+  onAddons({addons: [spotify('signedOut')]});
+  assert.match(viewSearch('four'), signedOut, 'Settings and search say the same');
+  await search('five');
+  assert.deepEqual(sent, ['one', 'two', 'three', 'four'], 'nothing is asked signed out');
+  onAddons({addons: [spotify('signedIn')]});
+  await search('five');
+  assert.deepEqual(sent.at(-1), 'five', 'signed in again, it is asked again');
+  // The add-on said the sign-in is refused, and then that it is still signed in.
+  fails('signedOut');
+  assert.match(viewSearch('five'), signedOut);
+  onAddons({addons: [spotify('signedIn')]});
+  assert.match(viewSearch('five'), again, 'the account stays, so the search can be tried again');
+ });
+ selectSource('all');
+ resetAddons();
+});
+
 test('SoundCloud add-on search renders standard search layout, handles loading/empty/error, and plays via addSoundCloudLink', async () => {
  resetAddons();
  setRoute({name: 'search', q: 'night drive'});

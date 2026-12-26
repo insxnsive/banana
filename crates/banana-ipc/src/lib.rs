@@ -1007,7 +1007,7 @@ pub enum Outbound {
     },
     /// The answer to `providerSearch`. `failed` is true when the source could not be searched; `tracks` is then empty.
     /// `credits` holds the credited artists of each track, in the order of `tracks`, and is left out when no track has any.
-    /// `dates` holds the day of each track, or null, the same way.
+    /// `dates` holds the day of each track, or null, the same way. `problem` says why it failed, when that is known.
     ProviderSearchResults {
         source: String,
         query_id: u32,
@@ -1017,6 +1017,8 @@ pub enum Outbound {
         #[serde(skip_serializing_if = "no_dates")]
         dates: Vec<Option<banana_addon::ProviderDate>>,
         failed: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        problem: Option<BrowseProblem>,
     },
     /// The answer to `providerSearchCatalog`. `failed` is true when the source could not be asked; both lists are then
     /// empty.
@@ -1539,7 +1541,7 @@ fn no_dates(dates: &[Option<banana_addon::ProviderDate>]) -> bool {
     dates.iter().all(Option::is_none)
 }
 
-/// Why an artist or album page of an add-on could not be loaded.
+/// Why a search or a page of an add-on failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BrowseProblem {
