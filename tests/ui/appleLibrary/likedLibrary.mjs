@@ -4,6 +4,7 @@ import {
   env, libLogic, AB, browse, router, go, back, view, browses, lastId, ALL, status, songRow, page, failed, titlesOf,
   connectApple, onBridge, openLibrary, openLiked, store, read, renderView
 } from './fixture.mjs';
+const { BLOCK } = await import('../../../ui/js/logic/rowWindow.js');
 const { selectionInfo, removeKind } = await import('../../../ui/js/batch.js');
 const { S, listenerDocument, song } = await import('../../../ui/js/state.js');
 const { likeCurrentShortcut, setLiked, toggleLike, songMenuItems } = await import('../../../ui/js/actions.js');
@@ -130,13 +131,17 @@ test('reading the library again keeps the rows on screen until as many are back'
  const answer = (n, more = n > 0) => page(lastId('librarySongs'), 'librarySongs', songs(n), { hold: true, more, total: 812, next_cursor: 'l' + (n + 25) });
  answer(0);
  for (let n = 25; n < 200; n += 25) { if (n >= 100) browse.request(list(), 'more'); else t.mock.timers.tick(browse.BROWSE_FOLLOW_MS); answer(n); }
- assert.equal(titlesOf(view()).length, 200);
+ const before = titlesOf(view());
+ assert.equal(before.length, BLOCK * 3);
+ assert.match(view(), />200 songs loaded<\/span>/);
  browse.request(list(), 'refresh');
  answer(0);
- assert.equal(titlesOf(view()).length, 200);
+ assert.deepEqual(titlesOf(view()), before);
+ assert.match(view(), />200 songs loaded<\/span>/);
  for (let n = 25; n < 200; n += 25) { t.mock.timers.tick(browse.BROWSE_FOLLOW_MS); answer(n); }
  assert.equal(list().items.length, 200);
- assert.equal(titlesOf(view()).length, 200);
+ assert.deepEqual(titlesOf(view()), before);
+ assert.match(view(), />200 songs loaded<\/span>/);
  env.take(); t.mock.timers.tick(browse.BROWSE_FOLLOW_MS);
  assert.deepEqual(browses(), [], 'and no further');
  go({ name: 'home' });
@@ -204,7 +209,9 @@ test('a next page adds its rows to the table on screen, unless the list is sorte
   browse.request(list, 'more', null, { quiet: true });
   page(lastId('librarySongs'), 'librarySongs', songs(50), { hold: true, more: true, total: 812, next_cursor: 'l75' });
   assert.equal(added.length, 1, 'a sorted list is drawn again, in its order');
-  assert.equal(titlesOf(view()).length, 75);
+  assert.equal(list.items.length, 75);
+  assert.match(view(), />75 songs loaded<\/span>/);
+  assert.deepEqual(titlesOf(view()), list.items.slice(0, BLOCK * 3).map(it => it.track.title));
  } finally { v.querySelector = real; delete store.listSort.librarySongs; }
  status('notInstalled');
 });

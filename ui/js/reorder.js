@@ -136,12 +136,14 @@ function markGroup(row, rows) {
  const host = row.querySelector('.ti') || row.cells[0];
  if (host) { const b = document.createElement('span'); b.className = 'dgbadge'; b.textContent = String(group.length); b.setAttribute('aria-hidden', 'true'); host.appendChild(b); }
 }
+// Apple identifies a playlist occurrence by its registry token, even when the row also has a numeric position.
+const trackId = row => row.dataset.ai ?? row.dataset.i;
 /* What a drag needs of a long table: all its rows' places and the ones that are drawn at the moment. */
-function longPart(row) {
+export function longPart(row) {
  const table = row.closest('.tt'), list = listOf(table);
  if (!list) return null;
  return {
-  ids: list.rows.map(r => r.dataset.i),
+  ids: list.rows.map(trackId),
   tops: list.rows.map(r => list.rowTop(r.i)), heights: list.rows.map(() => list.height),
   els: () => { const els = new Array(list.total); for (const r of table.querySelectorAll(TRACK)) els[+r.dataset.i] = r; return els; }
  };
@@ -188,7 +190,7 @@ export function initReorder(transfer) {
   canDrag: () => (!!localPlaylist() && !listSorted()) || !!appleOrderList(),
   press: e => noMods(e) && !listSorted() && isReorderRow(e.target.closest(TRACK)),
   skip: () => false,
-  idOf: r => r.dataset.i ?? r.dataset.ai,
+  idOf: trackId,
   scroller: () => $('#main'),
   inset: () => ({top: ($('#topbar') ? $('#topbar').getBoundingClientRect().height : 0)}),
   transfer,

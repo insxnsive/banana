@@ -2,7 +2,7 @@
    the space of the blocks that are not drawn is a gap above the next one (listRows.js draws them, tracks.css has the gap).
    This holds what each list knows of its rows, so select all, moving, removing and jumping work on every row, and where each
    list was, so a redraw and Back find the same rows. No DOM here. */
-export const LONG = 200, BLOCK = 20;
+export const LONG = 60, BLOCK = 10;
 // The first drawing fills a tall window. listRows.js adds what is still missing before the page is painted.
 const FIRST = 3;
 let places = new Map();

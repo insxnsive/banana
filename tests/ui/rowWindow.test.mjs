@@ -18,7 +18,8 @@ const {setRoute} = await import('../../ui/js/router.js');
 const {AB, purgeLeftSongs, purgeSongs} = await import('../../ui/js/browse/collections.js');
 const {appendAppleRows, appleTableHtml} = await import('../../ui/js/views/appleBrowse.js');
 
-const TOTAL = LONG * 5 + 10, ROW = 64;
+// Keep the rows used for long jumps and drops in the fixture when the drawing threshold changes.
+const TOTAL = 1010, ROW = 64;
 loadLibrary(localLibrary([{id: 'al.long', size: TOTAL}]));
 const ids = Array.from({length: TOTAL}, (_, i) => localId(i + 1));
 const rowsIn = html => [...html.matchAll(/<tr[^>]* data-song="[^"]+" data-i="(\d+)"/g)].map(m => +m[1]);
@@ -89,6 +90,8 @@ test('a short list is all there; a long one has the rows near the window, while 
  assert.equal(rowsIn(short).length, LONG);
  assert.doesNotMatch(short, /data-long|aria-row|data-block/);
  assert.equal(held(), null);
+ assert.equal(rowsIn(table(ids.slice(0, LONG + 1))).length, BLOCK * 3);
+ assert.equal(held().total, LONG + 1);
  const html = table();
  assert.deepEqual(rowsIn(html), Array.from({length: BLOCK * 3}, (_, i) => i));
  assert.equal(ctxs.get('library').ids.length, TOTAL, 'Play covers every song');
@@ -267,7 +270,7 @@ const appleTable = entry => appleTableHtml(entry, 'Songs', 'Songs').match(/<tabl
 const appleList = () => listOf({dataset: {long: NAME}});
 const dropApple = () => { for (const id of [...AB.songs]) if (id.startsWith('apw')) { AB.songs.delete(id); Lib.songs.delete(id); } };
 
-test('an Apple Music list over 200 songs has the rows near the window, and says a total only when it is known', () => {
+test('a long Apple Music list has the rows near the window, and says a total only when it is known', () => {
  try {
   const short = appleTable(appleEntry(LONG));
   assert.equal(short.match(/<tr [^>]*data-song/g).length, LONG);
@@ -292,7 +295,7 @@ test('an Apple Music list over 200 songs has the rows near the window, and says 
 });
 
 test('a page of Apple songs joins a long list: the window, the selection and the focus stay, and the last one takes the focus from Load more', () => {
- const real = view.querySelector, entry = appleEntry(LONG + 25, {total: LONG + 65});
+ const real = view.querySelector, entry = appleEntry(225, {total: 265});
  const button = {}, count = {textContent: ''}; let more = 'yes';
  try {
   setRoute({name: 'liked', filter: 'apple', list: 'library'}); selection.clearSel();
@@ -304,9 +307,9 @@ test('a page of Apple songs joins a long list: the window, the selection and the
   page.row(170).focus(); selection.selectRow(page.row(170), {});
   page.scroll(224 * ROW); const at = page.place(page.row(224));
   const grow = (n, cursor) => { const from = entry.items.length; Object.assign(entry, appleItems(n), {cursor}); assert.equal(appendAppleRows(entry, from, 'Songs'), true); };
-  grow(LONG + 50, 'next');
-  assert.equal(appleList().total, LONG + 50); assert.equal(page.list['aria-rowcount'], LONG + 66);
-  assert.equal(page.height(), (LONG + 50) * ROW);
+  grow(250, 'next');
+  assert.equal(appleList().total, 250); assert.equal(page.list['aria-rowcount'], 266);
+  assert.equal(page.height(), 250 * ROW);
   assert.equal(page.place(page.row(224)), at); assert.equal(+document.activeElement.dataset.i, 170);
   assert.deepEqual(selection.selectedIds(), ['apw170']);
   assert.match(more, /appleLoadMore/); assert.equal(count.textContent, '250 songs loaded');
@@ -314,9 +317,9 @@ test('a page of Apple songs joins a long list: the window, the selection and the
   selection.selectRow(page.row(170), {}); rowElement(appleList().rows[249]); selection.selectRow(page.row(249), {shift: true});
   assert.equal(selection.count(), 80); assert.equal(batch.selectionInfo().play.length, 80 - 4, 'the songs that can\'t play stay out');
   page.scroll(0); document.activeElement = button;
-  grow(LONG + 65, null);
+  grow(265, null);
   assert.equal(document.activeElement.dataset?.fk, 'i250', 'the first new row');
-  assert.equal(more, ''); assert.equal(page.list['aria-rowcount'], LONG + 66);
+  assert.equal(more, ''); assert.equal(page.list['aria-rowcount'], 266);
  } finally { view.querySelector = real; selection.clearSel(); document.activeElement = null; dropApple(); }
 });
 

@@ -125,9 +125,14 @@ test('a partial or long list names how many songs really go to the queue', async
     const visible = Array.from({ length: 75 }, (_, n) => 'c' + (500 + n));
     assert.deepEqual(eachSong(sent).map(([, p]) => p.track.identity.catalog), visible, 'every loaded song goes, in visible order from the first row');
     // A row near the end sends only the rows after it.
-    const rowsAi = [...view().matchAll(/<tr tabindex="0" data-song="[^"]+" data-ai="(a\d+)"/g)].map(m => m[1]);
-    browseRowPlay({ dataset: { ai: rowsAi[70] } });
-    assert.equal(eachSong(env.take()).length, 5);
+    const { listOf, BLOCK } = await import('../../../ui/js/logic/rowWindow.js');
+    const { viewAppleList } = await import('../../../ui/js/views/appleBrowse.js');
+    const html = viewAppleList(router.route);
+    const list = listOf({ dataset: { long: /data-long="([^"]+)"/.exec(html)[1] } });
+    const block = list.blockHtml(Math.floor(70 / BLOCK));
+    const ai = /data-ai="(a\d+)" data-fk="i70"/.exec(block)[1];
+    browseRowPlay({ dataset: { ai } });
+    assert.deepEqual(eachSong(env.take()).map(([, p]) => p.track.identity.catalog), visible.slice(70));
   } finally { A.playList = real; }
   assert.deepEqual(titles, ['Long list (75 songs)', 'Long list (5 songs)']);
   back();

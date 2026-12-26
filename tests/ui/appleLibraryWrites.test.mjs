@@ -646,6 +646,27 @@ test('a drop names the row and the one before it, also for a song that is there 
  AB.cols.delete('playlistTracks:library.playlist.m1');
 });
 
+test('a drag in a long Apple playlist moves a specific occurrence past a row outside the window', async () => {
+ const { appleTableHtml } = await import('../../ui/js/views/appleBrowse.js');
+ const { longPart } = await import('../../ui/js/reorder.js');
+ const { keepLists } = await import('../../ui/js/logic/rowWindow.js');
+ setupEdit();
+ const entry = openPlaylist('m1', Array.from({ length: 75 }, (_, i) => 9001 + i % 4));
+ try {
+  const html = appleTableHtml(entry, 'Mine', 'Songs');
+  assert.match(html, /data-i="2" aria-keyshortcuts="Alt\+ArrowUp Alt\+ArrowDown"/);
+  assert.doesNotMatch(html, /data-i="70"/);
+  const table = { dataset: { long: 'apple:' + entry.key } };
+  const { ids } = longPart({ closest: () => table });
+  const [id] = ids.splice(2, 1);
+  ids.splice(70, 0, id);
+  assert.equal(dropAppleRow(ids, { from: 2, to: 70, id }), true);
+  assert.deepEqual(sent, [move(2, 70)]);
+  assert.equal(entry.items[70].key, 'w1-1-2');
+  answer('moved');
+ } finally { keepLists([]); AB.cols.delete(entry.key); }
+});
+
 test('an Apple playlist has a cover in the list, and a check once its songs were read and hold them all', () => {
  setup();
  AB.cols.delete('playlistTracks:library.playlist.m1');
