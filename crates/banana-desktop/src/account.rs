@@ -544,6 +544,8 @@ pub struct Account {
     next_likes_down: Option<Instant>,
     next_state: Option<Instant>,
     sync_told: bool,
+    /// The choice in the last call that tells the site about Sync.
+    sync_sent: Option<bool>,
     /// The website said no to "Keep my account", so asking again is no use.
     keep_refused: bool,
     tracker: Option<ListenId>,
@@ -707,6 +709,7 @@ impl Account {
             next_likes_down: None,
             next_state: None,
             sync_told: true,
+            sync_sent: None,
             keep_refused: false,
             tracker: None,
             following: None,
@@ -848,6 +851,7 @@ impl Account {
                 }
                 self.sync_told = false;
                 self.dirty = true;
+                self.save(now, true);
             }
             PageRequest::Sync(_) => {}
             // Also with Sync off: the listener asks for this call. Pressed again, it doesn't wait for the next try.
@@ -868,7 +872,15 @@ impl Account {
                 self.dirty = true;
             }
             PageRequest::Old(..) => {}
-            PageRequest::Likes(likes) => self.likes(likes, now),
+            PageRequest::Likes(likes) => {
+                // On disk before the like itself is. A full batch comes from the many old likes added at once: the last
+                // batch saves them all.
+                let last = likes.len() < MAX_PAGE_CHANGES;
+                self.likes(likes, now);
+                if last {
+                    self.save(now, true);
+                }
+            }
             PageRequest::Applied(ids) => {
                 self.saved.incoming.retain(|i| !ids.contains(&i.song_id));
                 self.dirty = true;
@@ -1289,7 +1301,8 @@ impl Account {
                     self.keep_refused = false;
                 }
                 if kind == Kind::SetSync {
-                    self.sync_told = true;
+                    // Switched again while the call was out: the site gets the newer choice next.
+                    self.sync_told = self.sync_sent.take() == Some(self.saved.sync);
                 }
                 // Only "everyone" and "friends" let the song playing now go; anything else, or none, keeps it here.
                 self.share_now = matches!(
@@ -1682,6 +1695,7 @@ impl Account {
             ));
         }
         if !self.sync_told {
+            self.sync_sent = Some(self.saved.sync);
             return self.send(net::Job::call(
                 Kind::SetSync,
                 "PUT",
@@ -2108,7 +2122,8 @@ impl Account {
         if self.now_shared.take().is_some() {
             add("DELETE", "/api/v1/me/now", None);
         }
-        if !self.sync_told && !self.sending(Kind::SetSync) {
+        let sent = self.sending(Kind::SetSync) && self.sync_sent == Some(self.saved.sync);
+        if !self.sync_told && !sent {
             add("PUT", "/api/v1/device/state", Some(self.sync_body()));
         }
         if self.mash.close_call().is_some() || self.sending(Kind::MashOpen) {

@@ -103,7 +103,6 @@ pub enum Note {
     /// The friends changed since the page drew them: nothing was sent.
     NotBlocked,
     SlowDown,
-    NewAccount,
     TooManyFriends,
     Failed,
 }
@@ -433,7 +432,6 @@ pub fn note_for(status: u16, body: &str) -> Note {
     let value: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     let reason = value.get("reason").and_then(serde_json::Value::as_str);
     match (status, reason) {
-        (429, Some("newAccount")) => Note::NewAccount,
         (429, _) => Note::SlowDown,
         (409, Some("tooManyFriends")) => Note::TooManyFriends,
         _ => Note::Failed,
