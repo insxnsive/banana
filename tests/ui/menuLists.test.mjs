@@ -312,3 +312,19 @@ test('an open menu lies over the message at the bottom', () => {
  const z = (sheet, rule) => Number(new RegExp('^\\' + rule + '\\{[^}]*z-index:(\\d+)', 'm').exec(css(sheet))[1]);
  assert.ok(z('controls.css', '.menu') > z('artist.css', '.toast'));
 });
+
+test('a closed menu keeps nothing of what it was opened on', () => {
+ reset();
+ const kept = () => [menu._first, menu._items, menu._sub, menu._onPick].filter(Boolean).length;
+ menuOf(row('d101')); click('addTo');
+ assert.equal(kept(), 4, 'the second list is open');
+ closeMenu();
+ assert.equal(menu.hidden, true);
+ assert.equal(kept(), 0);
+ // An item that is picked still does its work: the menu closes first.
+ own('local.pl.a', 'Road trip', []);
+ menuOf(row('d101')); click('addTo'); click('pl:local.pl.a');
+ assert.deepEqual(store.playlists[0].songIds, ['d101']);
+ assert.equal(kept(), 0);
+ reset();
+});

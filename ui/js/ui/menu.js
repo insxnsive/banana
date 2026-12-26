@@ -15,8 +15,11 @@ function finishClose() {
  clearTimeout(closeTimer); closeTimer = 0;
  const m = $('#menu');
  if (m.classList) m.classList.remove('closing');
- m.hidden = true;
+ hide(m);
 }
+/* A closed menu keeps nothing of what it was opened on: that button is part of a page, and the whole page would stay in memory
+   with it after the listener has gone on. */
+function hide(m) { m.hidden = true; m._first = m._items = m._sub = m._onPick = null; }
 /* Told after a list is drawn and placed (ui/artRegistry.js asks for the covers in it). */
 export const menuDrawn = new Set();
 export let menuOpener = null;
@@ -143,7 +146,7 @@ export function closeMenu(refocus) {
  const m = $('#menu'); if (m.hidden) return;
  if (m.classList && m.classList.contains('closing')) return;
  if (m.dataset.kind === 'side' && !motionReduced() && typeof setTimeout === 'function' && m.classList) { m.classList.add('closing'); closeTimer = setTimeout(finishClose, MENU_CLOSE_MS); }
- else m.hidden = true;
+ else hide(m);
  const opener = menuOpener, back = menuReturn || opener;
  if (opener) opener.setAttribute('aria-expanded', 'false');
  menuOpener = null; menuReturn = null;
