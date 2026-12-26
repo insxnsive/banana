@@ -8,8 +8,8 @@ use banana_core::ids::{AccountId, LocalId, TrackIdentity};
 use banana_core::session::QueueSnapshot;
 use banana_core::track::{SourceKind, SourceRef, TrackMeta};
 use banana_ipc::{
-    IpcError, LibAlbum, LibArtist, LibCounts, LibPlaylist, LibSong, LocalLibrary, MAX_FRAME_BYTES,
-    Outbound,
+    IpcError, LibAlbum, LibArtist, LibCounts, LibId, LibPlaylist, LibSong, LocalLibrary,
+    MAX_FRAME_BYTES, Outbound,
 };
 use banana_store::SearchIndex;
 
@@ -32,7 +32,7 @@ pub enum ShellRequest {
 pub(crate) struct Local {
     library: LocalLibrary,
     /// The songs, which the search index shares.
-    tracks: HashMap<String, Arc<TrackMeta>>,
+    tracks: HashMap<LibId, Arc<TrackMeta>>,
     search: SearchIndex,
     generation: u32,
     /// Rises when a different library is installed, so the page asks for it again only then.
@@ -40,7 +40,7 @@ pub(crate) struct Local {
     pages: VecDeque<Outbound>,
     /// Oversized album rows have a bounded prefix on the wire. Keep a map
     /// from a visible artist position to its actual position in those cases.
-    album_wire_lengths: HashMap<String, usize>,
+    album_wire_lengths: HashMap<LibId, usize>,
 }
 
 impl Default for Local {
@@ -81,7 +81,7 @@ impl Local {
             let TrackIdentity::Local(id) = &song.identity else {
                 continue;
             };
-            if id.as_str() != song.id {
+            if song.id != id.as_str() {
                 continue;
             }
             let Some(artist) = artists.get(&song.artist_id) else {
@@ -183,7 +183,11 @@ impl Local {
             .iter()
             .filter(|song_id| playable(song_id))
             .take(DEMO_COLLECTION_CAP)
-            .map(|id| self.tracks.get(id).map(|track| TrackMeta::clone(track)))
+            .map(|id| {
+                self.tracks
+                    .get(id.as_str())
+                    .map(|track| TrackMeta::clone(track))
+            })
             .collect::<Option<Vec<_>>>()
             .ok_or(ApiError::NotFound)?;
         Ok((tracks, start_at as u32))
@@ -421,7 +425,7 @@ fn json_len(item: &impl serde::Serialize) -> Result<usize, IpcError> {
 /// references in a single row; all song records still travel in song pages.
 fn limit_song_ids<T: serde::Serialize>(
     item: &mut T,
-    ids: impl Fn(&mut T) -> &mut Vec<String>,
+    ids: impl Fn(&mut T) -> &mut Vec<LibId>,
     budget: usize,
 ) -> Result<(), IpcError> {
     let mut song_ids = std::mem::take(ids(item));

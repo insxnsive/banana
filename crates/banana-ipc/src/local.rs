@@ -1,6 +1,6 @@
 //! Local collection data shared with the host without exposing file paths.
 
-use crate::{LibAlbum, LibArtist, LibPlaylist, LibSong};
+use crate::{LibAlbum, LibArtist, LibId, LibPlaylist, LibSong};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -12,8 +12,8 @@ pub struct LocalLibrary {
     pub albums: Vec<LibAlbum>,
     pub songs: Vec<LibSong>,
     pub playlists: Vec<LibPlaylist>,
-    pub artist_order: BTreeMap<String, Vec<String>>,
-    pub library_order: Vec<String>,
+    pub artist_order: BTreeMap<LibId, Vec<LibId>>,
+    pub library_order: Vec<LibId>,
 }
 
 impl LocalLibrary {
@@ -25,18 +25,18 @@ impl LocalLibrary {
         self.songs.get(index)
     }
 
-    pub fn album_song_order(&self, id: &str) -> Option<&[String]> {
+    pub fn album_song_order(&self, id: &str) -> Option<&[LibId]> {
         self.albums
             .iter()
             .find(|album| album.id == id)
             .map(|album| album.song_ids.as_slice())
     }
 
-    pub fn artist_song_order(&self, id: &str) -> Option<&[String]> {
+    pub fn artist_song_order(&self, id: &str) -> Option<&[LibId]> {
         self.artist_order.get(id).map(Vec::as_slice)
     }
 
-    pub fn library_song_order(&self) -> &[String] {
+    pub fn library_song_order(&self) -> &[LibId] {
         &self.library_order
     }
 }

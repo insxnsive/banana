@@ -109,7 +109,7 @@ fn library() -> LocalLibrary {
             unplayable: None,
         })
         .collect();
-    let ids: Vec<String> = songs.iter().map(|song| song.id.clone()).collect();
+    let ids: Vec<_> = songs.iter().map(|song| song.id.clone()).collect();
     LocalLibrary {
         artists: vec![LibArtist {
             id: ARTIST.into(),

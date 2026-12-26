@@ -306,7 +306,7 @@ fn a_real_scan_feeds_the_art_route_and_the_audio_resolver() {
         .library
         .songs
         .iter()
-        .map(|song| song.id.clone())
+        .map(|song| song.id.to_string())
         .collect();
     let song_count = out.paths.len();
     let indexes = Indexes::new();

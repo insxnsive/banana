@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::sync::Arc;
 
 /// Session-unique identifier of ONE queue occurrence. Never reused, never
 /// derived from a title or a row number. Allocated only by `EntryIdAllocator`.
@@ -129,10 +130,11 @@ string_id!(
     SourceId
 );
 
-/// Banana-local file identifier derived from the first 16 bytes of a path digest.
+/// Banana-local file identifier derived from the first 16 bytes of a path digest. Copies share the text: a big library
+/// names each song in many places.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct LocalId(String);
+pub struct LocalId(Arc<str>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("local identifier must be l. followed by 32 lowercase hex digits")]
@@ -141,15 +143,21 @@ pub struct LocalIdError;
 impl LocalId {
     pub fn parse(s: &str) -> Result<Self, LocalIdError> {
         validate_local_id(s)?;
-        Ok(Self(s.to_owned()))
+        Ok(Self(s.into()))
     }
 
     pub fn from_bytes(bytes: [u8; 16]) -> Self {
-        Self(format!("l.{:032x}", u128::from_be_bytes(bytes)))
+        Self(format!("l.{:032x}", u128::from_be_bytes(bytes)).into())
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl From<&LocalId> for Arc<str> {
+    fn from(id: &LocalId) -> Self {
+        Arc::clone(&id.0)
     }
 }
 
@@ -169,13 +177,13 @@ impl TryFrom<String> for LocalId {
 
     fn try_from(s: String) -> Result<Self, LocalIdError> {
         validate_local_id(&s)?;
-        Ok(Self(s))
+        Ok(Self(s.into()))
     }
 }
 
 impl From<LocalId> for String {
     fn from(id: LocalId) -> Self {
-        id.0
+        id.as_str().to_owned()
     }
 }
 
