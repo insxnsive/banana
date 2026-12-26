@@ -326,11 +326,12 @@ impl LibraryWorker {
                     if newest.load(Ordering::Acquire) != generation {
                         continue;
                     }
+                    let previous = command.previous.awake(&data_dir);
                     let mut throttle = Throttle::new(PROGRESS_INTERVAL);
                     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
                         scanner.scan_with(
                             &command.roots,
-                            &command.previous,
+                            &previous,
                             &art_dir,
                             &command.cancel,
                             command.options,
@@ -717,6 +718,8 @@ impl LibraryRuntime {
         let generation = self
             .worker
             .start_with(paths, self.cache.clone(), self.scan_options);
+        // The scan has the records now.
+        self.cache.rest();
         self.active_scan = Some(generation);
         generation
     }
@@ -842,6 +845,7 @@ impl LibraryRuntime {
         let _ = busy;
         self.indexes.swap(paths, art);
         self.cache = cache;
+        self.cache.rest();
         self.idle = (song_count(&library), skipped);
         ScanResult::Ready {
             library: Box::new(library),

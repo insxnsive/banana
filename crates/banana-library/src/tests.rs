@@ -340,6 +340,47 @@ fn an_unchanged_library_is_kept_once_and_written_once() {
     );
 }
 
+#[test]
+fn a_resting_cache_reads_its_records_again_for_the_next_scan() {
+    let temp = TempDir::new();
+    let music = temp.0.join("music");
+    fs::create_dir(&music).unwrap();
+    fs::write(music.join("one.wav"), wav()).unwrap();
+    let roots = [music.clone()];
+    let art = temp.0.join("art");
+    let cancel = AtomicBool::new(false);
+    let file = temp.0.join("library-cache.json");
+    let found = scan(&roots, &ScanCache::default(), &art, &cancel, |_| {});
+
+    // Without a file that holds them, the records stay.
+    let mut cache = found.cache.clone();
+    cache.rest();
+    assert_eq!(cache.records.len(), 1);
+    cache.save(&temp.0).unwrap();
+    cache.rest();
+    assert!(cache.records.is_empty());
+    let back = cache.clone().awake(&temp.0);
+    assert_eq!(back.records, found.cache.records);
+    let written = fs::metadata(&file).unwrap().modified().unwrap();
+    let same = scan(&roots, &back, &art, &cancel, |_| {});
+    assert!(Arc::ptr_eq(&same.cache.records, &back.records));
+    same.cache.save(&temp.0).unwrap();
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), written);
+
+    // The artwork was cleared meanwhile: that holds for the records that come back.
+    let bare = cache.without_art().awake(&temp.0);
+    assert!(bare.records.values().all(|record| record.tags_read == 0));
+    assert_eq!(bare.records.len(), 1);
+
+    // The file is gone: the next scan reads every song again and writes it.
+    fs::remove_file(&file).unwrap();
+    let empty = cache.awake(&temp.0);
+    assert!(empty.records.is_empty());
+    let again = scan(&roots, &empty, &art, &cancel, |_| {});
+    again.cache.save(&temp.0).unwrap();
+    assert_eq!(ScanCache::load(&temp.0).records, found.cache.records);
+}
+
 #[cfg(windows)]
 #[test]
 fn a_file_held_locked_by_another_program_is_busy_not_cached_and_found_once_released() {
