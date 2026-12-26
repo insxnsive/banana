@@ -418,9 +418,13 @@ export function listenerDocument(keep) {
   coverInSidebar: store.coverInSidebar, npLyrics: store.npLyrics, likedAppleList: store.likedAppleList, appleUsed: store.appleUsed, miniOnTop: store.miniOnTop, sidebarWidth: store.sidebarWidth, panelWidth: store.panelWidth
  };
 }
+/* Called before the lists go to the host. The Banana account's script (account.js) hears of a like this way, so no like is
+   saved that the account does not know of. */
+export const beforeWrite = new Set();
 function write(urgent = false) {
  trimAppleLikes();
  trimAppleLikes(store.scLikes);
+ for (const tell of beforeWrite) try { tell(); } catch { /* the lists are saved all the same */ }
  try {
   if (saver) saver.push(JSON.stringify(listenerDocument(id => !madeUpId(id) && !accountId(id))), {urgent});
   else if (!SAVED) localStorage.setItem(KEY, JSON.stringify({...listenerDocument(id => !madeUpId(id)), ...(hostPlaylistGenres ? {} : {playlistGenres: [...store.playlistGenres]}), resume: store.resume}));

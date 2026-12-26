@@ -67,6 +67,18 @@ test('likes, playlists, follows, counts and looks come back after a restart', as
   assert.equal(again.scLikes['https://soundcloud.com/inoqx/deafheaven'].title, 'DEAFHEAVEN');
 });
 
+test('who listens hears of a change right before it is saved, and an error there does not stop the save', async () => {
+  const state = await start(null, 'fresh');
+  const host = connect(state), saved = [];
+  state.beforeWrite.add(() => { throw new Error('made up'); });
+  state.beforeWrite.add(() => saved.push([state.store.likes.has(localId(1)), host.parts.length]));
+  state.store.likes.add(localId(1));
+  state.save();
+  state.flushSave();
+  assert.deepEqual(saved, [[true, 0]]);
+  assert.deepEqual(host.sent().likes, [localId(1)]);
+});
+
 test('an id made up for one run is neither saved nor read back', async () => {
   const state = await start({ likes: ['x1', localId(1)], recent: ['x2', localId(1)], songPlays: { x1: 9, [localId(1)]: 2 }, library: ['x3'], playlists: [{ id: 'local.pl.a', title: 'A', songIds: ['x1', localId(1)] }] });
   const { store } = state;
