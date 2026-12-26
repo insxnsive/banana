@@ -9,12 +9,17 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LICENSE_NAME = /^(licen[sc]es?|copying|notice|unlicense|copyright)([.-].*)?$/i;
 
+/** The page's fonts, which every build has. */
+export const FONTS = [
+  { name: 'Inter', license: 'OFL-1.1', source: 'https://github.com/rsms/inter', files: ['ui/fonts/OFL-Inter.txt'] },
+  { name: 'Space Grotesk', license: 'OFL-1.1', source: 'https://github.com/floriankarsten/space-grotesk', files: ['ui/fonts/OFL-SpaceGrotesk.txt'] },
+];
+
 /** Parts that are not crates, or crates published without the text their licence asks for. */
 const EXTRA = [
   { name: 'webview2-com, webview2-com-sys, webview2-com-macros', license: 'MIT', source: 'https://github.com/wravery/webview2-rs', files: ['tools/windows/licenses/webview2-rs.txt'] },
   { name: 'Microsoft WebView2 loader', license: 'BSD-3-Clause', source: 'https://www.nuget.org/packages/Microsoft.Web.WebView2', files: ['tools/windows/licenses/webview2-loader.txt'] },
-  { name: 'Inter', license: 'OFL-1.1', source: 'https://github.com/rsms/inter', files: ['ui/fonts/OFL-Inter.txt'] },
-  { name: 'Space Grotesk', license: 'OFL-1.1', source: 'https://github.com/floriankarsten/space-grotesk', files: ['ui/fonts/OFL-SpaceGrotesk.txt'] },
+  ...FONTS,
 ];
 
 /** A published crate that Banana carries a changed copy of, under vendor/. */
@@ -46,9 +51,10 @@ function textsIn(folder) {
   return out.sort();
 }
 
-export function collect(metadata, start) {
-  const covered = new Set(EXTRA.flatMap((e) => e.name.split(', ')));
-  const parts = EXTRA.map((e) => ({ ...e, files: e.files.map((f) => path.join(root, f)) }));
+/** `extra` has the parts that `metadata` doesn't name, and the crates in it that ship no licence text. */
+export function collect(metadata, start, extra = EXTRA) {
+  const covered = new Set(extra.flatMap((e) => e.name.split(', ')));
+  const parts = extra.map((e) => ({ ...e, files: e.files.map((f) => path.join(root, f)) }));
   for (const crate of linkedCrates(metadata, start)) {
     if (covered.has(crate.name)) continue;
     const source = changed(crate)
@@ -66,7 +72,7 @@ export function collect(metadata, start) {
 }
 
 /** One entry per part, and every distinct text once. */
-export function render(parts) {
+export function render(parts, program = 'BananaMusic.exe', note = 'The Apple Music helper has its own notices in the apple-player folder.\n') {
   const texts = new Map();
   const entries = parts.map((part) => {
     const numbers = part.files.map((file) => {
@@ -77,8 +83,8 @@ export function render(parts) {
     return `${part.name}\n  Licence: ${part.license}\n  Source: ${part.source}\n  Text: ${[...new Set(numbers)].join(', ')}\n`;
   });
   return [
-    'Third-party software in BananaMusic.exe\n',
-    'Banana uses these parts unmodified, except those marked as changed. The numbers point to the texts below. The Rust standard library is included under Apache-2.0.\nThe Apple Music helper has its own notices in the apple-player folder.\n',
+    `Third-party software in ${program}\n`,
+    `Banana uses these parts unmodified, except those marked as changed. The numbers point to the texts below. The Rust standard library is included under Apache-2.0.\n${note}`,
     ...entries,
     ...[...texts].map(([text, n]) => `${'='.repeat(80)}\nText ${n}\n${'='.repeat(80)}\n\n${text}\n`),
   ].join('\n');

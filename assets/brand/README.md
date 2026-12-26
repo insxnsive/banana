@@ -1,8 +1,9 @@
 # Banana logo pack
 
 This repo keeps the SVG logos, the SVG and PNG app icons and the Windows `.ico` files.
-The macOS `.icns`, Linux hicolor icons, web favicons and PNG logo exports from the
-designer's full pack are not checked in; add them when packaging for those targets.
+`tools/macos/package.sh` makes the macOS `.icns` from the PNG app icons. The Linux hicolor icons,
+web favicons and PNG logo exports from the designer's full pack are not checked in; add them when
+packaging for those targets.
 
 The Waveform mark: a banana drawn as equalizer bars.
 

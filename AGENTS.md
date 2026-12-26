@@ -31,9 +31,10 @@ tests/ui/      Node tests for ui/js (node:test, a fake DOM in env.mjs)
 apps/apple-player/   Hidden castLabs Electron helper that runs MusicKit JS, NDJSON over stdio (PROTOCOL.md)
 apps/apple-token-server/  Cloudflare Worker that signs backup Apple tokens with the owner's key. Not part of the app
 tools/windows/       package.ps1 builds the Windows installer (docs/windows-installer.md). It publishes nothing
+tools/macos/         package.sh builds Banana.app for macOS (docs/macos-app.md). It publishes nothing
 tools/fixtures/      make-fixtures.mjs writes the audio fixtures for banana-library tests
 assets/brand/  Logo sources
-docs/          Developer guides (architecture, ui, ipc, local-playback, apple-music, addons, windows-installer), the product plan and the rights study
+docs/          Developer guides (architecture, ui, ipc, local-playback, apple-music, addons, windows-installer, macos-app), the product plan and the rights study
 .github/       CI (ci.yml) and CodeQL (codeql.yml, codeql/codeql-config.yml)
 ```
 

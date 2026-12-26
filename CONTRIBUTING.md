@@ -79,6 +79,7 @@ Ask before you change the message format between the page and the app (see [docs
 | `tests/ui/` | Interface tests |
 | `apps/apple-player/` | The Apple Music helper |
 | `tools/windows/` | The script that builds the Windows installer |
+| `tools/macos/` | The script that builds the macOS app |
 | `tools/fixtures/` | The script that writes audio fixtures for the library tests |
 | `docs/` | These developer docs, the product plan and the rights study |
 
@@ -90,3 +91,4 @@ Ask before you change the message format between the page and the app (see [docs
 - [Local playback](docs/local-playback.md): scanning, the audio engine and sound settings
 - [Apple Music](docs/apple-music.md): the helper, the gates and covers
 - [Windows installer](docs/windows-installer.md): building, signing and testing it
+- [macOS app](docs/macos-app.md): building, signing and removing it
