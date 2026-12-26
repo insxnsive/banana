@@ -3,6 +3,7 @@
 //! ureq has a `win-system-proxy` feature for this. It is not used: it reads `https=host:port` or `http://host:port`
 //! as the name of a computer, and then no request gets through.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 use ureq::{Proxy, ProxyProtocol};
 
 /// Where Windows keeps the proxy of Settings, Network & internet, Proxy, under the current user.
@@ -29,14 +30,43 @@ pub struct AddonProxy {
 }
 
 /// The same proxy as [`system_proxy`], for an add-on. None when there is none, when it is on this PC (an add-on's
-/// sandbox can't reach this PC), when its address holds a name or password (an add-on gets no sign-in of the user's),
-/// and when the bypass list sends everything direct.
+/// sandbox can't reach this PC, not by its address in the network either), when its address holds a name or password (an
+/// add-on gets no sign-in of the user's), and when the bypass list sends everything direct. This PC's addresses are read
+/// on every call too, because they change with the network.
 pub fn addon_proxy() -> Option<AddonProxy> {
-    let this_pc = std::env::var("COMPUTERNAME").ok();
-    match env_addon_proxy(|name| std::env::var(name).ok(), this_pc.as_deref()) {
+    let name = std::env::var("COMPUTERNAME").ok();
+    let this_pc = ThisPc {
+        name: name.as_deref(),
+        has_address: &has_address,
+    };
+    match env_addon_proxy(|name| std::env::var(name).ok(), this_pc) {
         Some(found) => found,
-        None => windows_addon_proxy(this_pc.as_deref()),
+        None => windows_addon_proxy(this_pc),
     }
+}
+
+/// How a proxy can name this PC.
+#[derive(Clone, Copy)]
+struct ThisPc<'a> {
+    name: Option<&'a str>,
+    /// Whether one of its network adapters has the address now.
+    has_address: &'a dyn Fn(IpAddr) -> bool,
+}
+
+/// Whether `address` is one of this PC's own right now: only then does a connection to it also start from it. Connecting
+/// a UDP socket picks that start and sends nothing.
+fn has_address(address: IpAddr) -> bool {
+    let any: IpAddr = match address {
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    };
+    // Any port does.
+    UdpSocket::bind((any, 0))
+        .and_then(|socket| {
+            socket.connect((address, 9))?;
+            socket.local_addr()
+        })
+        .is_ok_and(|start| start.ip() == address)
 }
 
 /// The names ureq reads a proxy from, in its order, so this is the one Banana uses itself. Windows ignores the case.
@@ -52,7 +82,7 @@ const PROXY_NAMES: [&str; 6] = [
 /// From Banana's own environment: None when it names no proxy that reads, else what the add-on gets of the first one.
 fn env_addon_proxy(
     get: impl Fn(&str) -> Option<String>,
-    this_pc: Option<&str>,
+    this_pc: ThisPc<'_>,
 ) -> Option<Option<AddonProxy>> {
     let proxy = PROXY_NAMES
         .iter()
@@ -65,7 +95,7 @@ fn env_addon_proxy(
 }
 
 #[cfg(windows)]
-fn windows_addon_proxy(this_pc: Option<&str>) -> Option<AddonProxy> {
+fn windows_addon_proxy(this_pc: ThisPc<'_>) -> Option<AddonProxy> {
     use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
     let settings = RegKey::predef(HKEY_CURRENT_USER)
@@ -80,7 +110,7 @@ fn windows_addon_proxy(this_pc: Option<&str>) -> Option<AddonProxy> {
 }
 
 #[cfg(not(windows))]
-fn windows_addon_proxy(_this_pc: Option<&str>) -> Option<AddonProxy> {
+fn windows_addon_proxy(_this_pc: ThisPc<'_>) -> Option<AddonProxy> {
     None
 }
 
@@ -88,7 +118,7 @@ fn windows_addon_proxy(_this_pc: Option<&str>) -> Option<AddonProxy> {
 fn for_addon<'a>(
     proxy: &Proxy,
     bypass: impl Iterator<Item = &'a str>,
-    this_pc: Option<&str>,
+    this_pc: ThisPc<'_>,
 ) -> Option<AddonProxy> {
     if proxy.username().is_some() || proxy.password().is_some() || on_this_pc(proxy.host(), this_pc)
     {
@@ -113,27 +143,22 @@ fn for_addon<'a>(
     })
 }
 
-/// Whether `host` names this PC: a loopback or unspecified address, `localhost`, or the PC's own name.
-fn on_this_pc(host: &str, this_pc: Option<&str>) -> bool {
+/// Whether `host` names this PC: a loopback or unspecified address, one of its own, `localhost`, or the PC's own name.
+fn on_this_pc(host: &str, this_pc: ThisPc<'_>) -> bool {
     let host = host
         .trim_start_matches('[')
         .trim_end_matches(']')
         .trim_end_matches('.');
-    if let Ok(address) = host.parse::<std::net::IpAddr>() {
-        let mapped = match address {
-            std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(std::net::IpAddr::V4),
-            v4 => Some(v4),
-        };
-        return [Some(address), mapped]
-            .into_iter()
-            .flatten()
-            .any(|one| one.is_loopback() || one.is_unspecified());
+    if let Ok(address) = host.parse::<IpAddr>() {
+        // An IPv4 address written as IPv6 counts as itself.
+        let address = address.to_canonical();
+        return address.is_loopback() || address.is_unspecified() || (this_pc.has_address)(address);
     }
     let host = host.to_ascii_lowercase();
     if host == "localhost" || host.ends_with(".localhost") {
         return true;
     }
-    this_pc.is_some_and(|name| {
+    this_pc.name.is_some_and(|name| {
         let name = name.to_ascii_lowercase();
         host == name
             || host
@@ -249,12 +274,18 @@ mod tests {
     }
 
     fn for_pc(server: &str, bypass: &str) -> Option<AddonProxy> {
-        for_addon(
-            &from_windows(server, bypass)?,
-            bypass.split(';'),
-            Some("NATE-PC"),
-        )
+        for_addon(&from_windows(server, bypass)?, bypass.split(';'), NATE_PC)
     }
+
+    /// A PC in a home network, with Tailscale.
+    const NATE_PC: ThisPc<'static> = ThisPc {
+        name: Some("NATE-PC"),
+        has_address: &|address| {
+            ["192.168.1.20", "100.101.102.103", "fd7a:115c:a1e0::1"]
+                .iter()
+                .any(|own| own.parse::<IpAddr>() == Ok(address))
+        },
+    };
 
     #[test]
     fn an_add_on_gets_a_proxy_elsewhere_without_the_bypass_list() {
@@ -285,14 +316,26 @@ mod tests {
             "0.0.0.0:8080",
             "nate-pc:8080",
             "NATE-PC.home:8080",
+            "192.168.1.20:8080",
+            "http=10.0.0.1:1;https=http://192.168.1.20:8080",
+            "100.101.102.103:3128",
+            "[fd7a:115c:a1e0::1]:3128",
+            "[::ffff:192.168.1.20]:8080",
         ] {
             assert_eq!(for_pc(server, ""), None, "{server}");
         }
-        assert!(for_pc("nate-pc2:8080", "").is_some());
+        for elsewhere in [
+            "nate-pc2:8080",
+            "192.168.1.21:8080",
+            "100.101.102.104:3128",
+            "[fd7a:115c:a1e0::2]:3128",
+        ] {
+            assert!(for_pc(elsewhere, "").is_some(), "{elsewhere}");
+        }
         let signed = Proxy::new("http://user:secret@proxy.corp:8080").unwrap();
-        assert_eq!(for_addon(&signed, "".split(','), None), None);
+        assert_eq!(for_addon(&signed, "".split(','), NATE_PC), None);
         let named = Proxy::new("http://user@proxy.corp:8080").unwrap();
-        assert_eq!(for_addon(&named, "".split(','), None), None);
+        assert_eq!(for_addon(&named, "".split(','), NATE_PC), None);
     }
 
     #[test]
@@ -309,7 +352,7 @@ mod tests {
                         .find(|(k, _)| k == name)
                         .map(|(_, v)| v.clone())
                 },
-                Some("NATE-PC"),
+                NATE_PC,
             )
         };
         assert_eq!(
@@ -322,6 +365,7 @@ mod tests {
             ("all_proxy", "http://localhost:7890"),
             ("HTTPS_PROXY", "http://[::1]:8888"),
             ("https_proxy", "http://nate-pc:3128"),
+            ("https_proxy", "http://192.168.1.20:3128"),
             ("HTTP_PROXY", "http://user:secret@proxy.corp:8080"),
             ("http_proxy", "http://user@proxy.corp:8080"),
         ] {
@@ -344,6 +388,19 @@ mod tests {
                 https_proxy: "http://proxy.corp:8080".into(),
             }))
         );
+    }
+
+    #[test]
+    fn this_pcs_own_addresses_are_told_from_others() {
+        assert!(has_address(Ipv4Addr::LOCALHOST.into()));
+        // Reserved for documentation, so no PC has it.
+        let other = Ipv4Addr::new(192, 0, 2, 1);
+        assert!(!has_address(other.into()));
+        // The address this PC would reach it from, when there is a network. Nothing is sent.
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        if socket.connect((other, 9)).is_ok() {
+            assert!(has_address(socket.local_addr().unwrap().ip()));
+        }
     }
 
     #[test]
