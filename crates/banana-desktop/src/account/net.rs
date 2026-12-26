@@ -2,6 +2,7 @@
 //! (S256) with the answer coming to `127.0.0.1` on a random port, one answer, then closed (RFC 8252). Banana never sees
 //! the listener's Google, Discord or email sign-in.
 
+use super::leaving::Leaving;
 use super::{AccountMsg, Kind, Site};
 use crate::core_thread::CoreMsg;
 use base64::Engine as _;
@@ -21,6 +22,8 @@ const MAX_REQUEST: usize = 4096;
 const CONNECTION_FOR: Duration = Duration::from_secs(5);
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_ANSWER: u64 = 1024 * 1024;
+/// Cancels the key the call carries.
+pub const REVOKE: &str = "/api/v1/device/revoke";
 
 #[derive(Debug)]
 pub enum Job {
@@ -229,13 +232,31 @@ pub(super) fn call(
     }
 }
 
+/// Whether the answer to [`REVOKE`] ends it: the site has cancelled the key, or doesn't know it any more.
+pub fn key_is_over(status: u16) -> bool {
+    matches!(status, 200..=299 | 401)
+}
+
 /// Starts the worker. `None` when the thread can't start: then the account part stays away.
-pub fn start(site: Site, back: mpsc::Sender<CoreMsg>) -> Option<mpsc::Sender<Job>> {
+pub fn start(
+    site: Site,
+    back: mpsc::Sender<CoreMsg>,
+    leaving: Leaving,
+) -> Option<mpsc::Sender<Job>> {
     let (tx, rx) = mpsc::channel::<Job>();
     std::thread::Builder::new()
         .name("banana-account".into())
         .spawn(move || {
             let agent = agent(&site, CALL_TIMEOUT);
+            // One call with a key. A key that is over is taken out here: when Banana ends, nobody else hears the answer.
+            let send =
+                |method: &str, path: &str, body: Option<&str>, key: &str, etag: Option<&str>| {
+                    let answer = call(&agent, &site, method, path, body, Some(key), etag);
+                    if path == REVOKE && key_is_over(answer.0) {
+                        leaving.cancelled(key);
+                    }
+                    answer
+                };
             for job in rx {
                 let done = match job {
                     Job::SignIn { attempt, cancel } => {
@@ -249,15 +270,8 @@ pub fn start(site: Site, back: mpsc::Sender<CoreMsg>) -> Option<mpsc::Sender<Job
                         token,
                         etag,
                     } => {
-                        let (status, body, etag) = call(
-                            &agent,
-                            &site,
-                            method,
-                            &path,
-                            body.as_deref(),
-                            Some(&token),
-                            etag.as_deref(),
-                        );
+                        let (status, body, etag) =
+                            send(method, &path, body.as_deref(), &token, etag.as_deref());
                         Done::Answer {
                             kind,
                             status,
@@ -267,15 +281,13 @@ pub fn start(site: Site, back: mpsc::Sender<CoreMsg>) -> Option<mpsc::Sender<Job
                     }
                     Job::Last { calls, telling } => {
                         for last in calls {
-                            let (status, ..) = call(
-                                &agent,
-                                &site,
-                                last.method,
-                                last.path,
-                                last.body.as_deref(),
-                                Some(&last.token),
-                                None,
-                            );
+                            // The call before these has done it.
+                            if last.path == REVOKE && !leaving.waits(&last.token) {
+                                continue;
+                            }
+                            let body = last.body.as_deref();
+                            let (status, ..) =
+                                send(last.method, last.path, body, &last.token, None);
                             if status == 0 {
                                 break;
                             }

@@ -209,6 +209,22 @@ fn signed_in() -> (Account, mpsc::Receiver<net::Job>) {
     (account, rx)
 }
 
+fn key(text: &str) -> Zeroizing<String> {
+    Zeroizing::new(text.to_owned())
+}
+
+/// The key in the next call, when that call cancels one.
+fn key_to_cancel(jobs: &mpsc::Receiver<net::Job>) -> Option<String> {
+    match jobs.try_recv() {
+        Ok(net::Job::Call {
+            kind: Kind::Revoke,
+            token,
+            ..
+        }) => Some(token.to_string()),
+        _ => None,
+    }
+}
+
 fn router() -> Router {
     Router::new(banana_host::HostMode::Demo)
 }
@@ -235,7 +251,7 @@ fn only_a_normal_build_uses_bananas_own_key_names() {
     }
     let (account, _jobs) = signed_in();
     assert_eq!(account.key_target, "Banana.Account.v1.Test.unit");
-    assert_eq!(account.revoke_target, "Banana.Account.Revoke.v1.Test.unit");
+    assert_eq!(account.leaving.target, "Banana.Account.Revoke.v1.Test.unit");
 }
 
 #[test]
@@ -273,7 +289,7 @@ fn a_signed_out_account_wakes_only_to_cancel_a_key() {
     account.token = None;
     account.next_state = Some(now);
     assert_eq!(account.wake(now), None);
-    account.revoke = Some(Zeroizing::new("old".to_owned()));
+    account.leaving.add(key("old"));
     assert_eq!(account.wake(now), Some(now));
 }
 
@@ -355,13 +371,7 @@ fn a_key_that_arrives_after_a_cancel_is_cancelled_on_the_site() {
     );
     assert_eq!(account.phase, Phase::SignedOut);
     assert!(account.token.is_none());
-    let waiting: Vec<&str> = account
-        .revoke
-        .iter()
-        .chain(account.discard.iter())
-        .map(|t| t.as_str())
-        .collect();
-    assert!(waiting.contains(&"late"), "{waiting:?}");
+    assert_eq!(account.leaving.all(), [key("late")]);
     assert!(
         account.wake(Instant::now()).is_some(),
         "the key to cancel wakes the thread"
@@ -595,28 +605,71 @@ fn a_long_file_name_is_held_back_too() {
 }
 
 #[test]
-fn each_discarded_key_is_the_one_that_was_sent() {
+fn keys_to_cancel_go_one_after_the_other_the_oldest_first() {
     let (mut account, jobs) = signed_in();
     let mut router = router();
     let now = Instant::now();
-    account.discard.push(Zeroizing::new("second".to_owned()));
+    account.leaving.add(key("first"));
     account.step(&mut router, now);
-    assert!(
-        matches!(jobs.try_recv(), Ok(net::Job::Call { kind: Kind::Discard, ref token, .. }) if token.as_str() == "second")
-    );
+    assert_eq!(key_to_cancel(&jobs).as_deref(), Some("first"));
     // Another key comes while that call is out: the answer takes out the one it was for.
-    account.discard.push(Zeroizing::new("third".to_owned()));
+    account.leaving.add(key("second"));
+    account.leaving.cancelled("first");
+    answer(&mut account, &mut router, Kind::Revoke, 200, "{}");
+    assert_eq!(account.leaving.all(), [key("second")]);
+    account.step(&mut router, now);
+    assert_eq!(key_to_cancel(&jobs).as_deref(), Some("second"));
+}
+
+#[test]
+fn every_key_that_waits_is_there_after_a_restart() {
+    let both = [key("first"), key("second")];
+    let saved = leaving::text_of(&both);
+    assert_eq!(leaving::keys_in(saved.as_bytes()), both);
+    assert_eq!(saved.as_str(), "first\nsecond");
+    // Up to 0.2.4 the text was one key and nothing else.
+    assert_eq!(leaving::keys_in(b"first"), [key("first")]);
+    for bad in ["", "\n", "a key", "clé", &"x".repeat(513)] {
+        assert!(leaving::keys_in(bad.as_bytes()).is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn a_sign_out_and_the_next_sign_in_do_not_wait_out_an_earlier_failure() {
+    let (mut account, jobs) = signed_in();
+    let mut router = router();
+    // The site was away for a while: the next try is an hour off.
+    let hour = |account: &mut Account| {
+        account.failures = BACKOFF.len();
+        account.failed(Instant::now());
+    };
+    hour(&mut account);
+    let old = account.token.clone().unwrap();
+    account.page(PageRequest::SignOut, &mut router);
+    account.step(&mut router, Instant::now());
+    assert_eq!(key_to_cancel(&jobs).as_deref(), Some(old.as_str()));
+
+    // The site is still away. Then it's back, and somebody else signs in.
+    answer(&mut account, &mut router, Kind::Revoke, 0, "");
+    hour(&mut account);
+    account.step(&mut router, Instant::now());
+    assert!(jobs.try_recv().is_err(), "it waits");
+    let (attempt, _) = sign_in_attempt(&mut account, &mut router, &jobs);
     account.done(
-        Done::Answer {
-            kind: Kind::Discard,
-            status: 200,
-            body: String::new(),
-            etag: None,
+        Done::SignedIn {
+            attempt,
+            token: key("new"),
+            handle: "mila".to_owned(),
+            name: "Mila".to_owned(),
         },
         &mut router,
     );
-    let left: Vec<&str> = account.discard.iter().map(|t| t.as_str()).collect();
-    assert_eq!(left, ["third"]);
+    account.step(&mut router, Instant::now());
+    assert_eq!(key_to_cancel(&jobs).as_deref(), Some(old.as_str()));
+    account.leaving.cancelled(&old);
+    answer(&mut account, &mut router, Kind::Revoke, 200, "{}");
+    account.step(&mut router, Instant::now());
+    assert_eq!(call_of(&jobs).map(|call| call.0), Some(Kind::SetSync));
 }
 
 #[test]
@@ -1570,7 +1623,7 @@ fn the_last_calls_say_first_that_nothing_plays_and_stop_once_the_site_is_gone() 
         let (site, server) = quit_site(answers);
         let port = site.base.rsplit(':').next().unwrap().to_owned();
         let (back, gone) = mpsc::channel();
-        account.jobs = net::start(site.clone(), back);
+        account.jobs = net::start(site.clone(), back, account.leaving.clone());
         account.site = Some(site);
         // Nobody reads the account thread's answers any more once Banana ends.
         drop(gone);
@@ -1628,12 +1681,55 @@ fn banana_ends_at_once_unless_the_site_has_something_to_hear() {
     assert_eq!(last(&mut account, &jobs), Some(vec!["/api/v1/me/now"]));
     // Signed out a moment ago: the key goes, and the song with it.
     let (mut account, jobs) = signed_in();
-    account.revoke = account.token.take();
+    account.leaving.add(account.token.take().unwrap());
     account.phase = Phase::SignedOut;
     assert_eq!(
         last(&mut account, &jobs),
         Some(vec!["/api/v1/device/revoke"])
     );
+}
+
+#[test]
+fn a_sign_out_the_site_confirms_while_banana_ends_leaves_no_key() {
+    // Whether the call is out when Banana ends, how many calls the site answers, how many it hears, and what stays.
+    for (out, answers, heard, left) in [
+        (true, 9, 2, 0),
+        (false, 9, 2, 0),
+        (true, 0, 2, 2),
+        (false, 0, 1, 2),
+        (false, 1, 2, 1),
+    ] {
+        let (mut account, _jobs) = signed_in();
+        let mut router = router();
+        let (site, server) = quit_site(answers);
+        let port = site.base.rsplit(':').next().unwrap().to_owned();
+        let (back, gone) = mpsc::channel();
+        account.jobs = net::start(site.clone(), back, account.leaving.clone());
+        account.site = Some(site);
+        drop(gone);
+        account.page(PageRequest::SignOut, &mut router);
+        account.leaving.add(key("another"));
+        if out {
+            account.step(&mut router, Instant::now());
+        }
+        account.save_last(&mut router);
+        let (telling, told) = mpsc::channel();
+        account.tell_last(telling);
+        assert_eq!(
+            told.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        account.jobs = None;
+        std::io::Write::write_all(
+            &mut std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap(),
+            b"STOP\n",
+        )
+        .unwrap();
+        let (lines, _) = server.join().unwrap();
+        let case = format!("out {out}, {answers} answered");
+        assert_eq!(lines, vec!["POST /api/v1/device/revoke"; heard], "{case}");
+        assert_eq!(account.leaving.all().len(), left, "{case}");
+    }
 }
 
 #[test]

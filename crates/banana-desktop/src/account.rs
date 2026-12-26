@@ -7,6 +7,7 @@
 //! never in the page, a log, a file or an add-on's environment.
 
 mod friends;
+mod leaving;
 #[cfg(feature = "listen-together")]
 mod mash;
 #[cfg(not(feature = "listen-together"))]
@@ -25,6 +26,7 @@ use banana_audio::PathResolver as _;
 use banana_core::ids::{LocalId, TrackIdentity};
 use banana_host::{ListenEvent, ListenId, ListenSong, Router, Sources};
 use friends::{Friends, Note, Op};
+use leaving::Leaving;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -397,8 +399,6 @@ struct Saved {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Revoke,
-    /// Cancels a key Banana got but doesn't keep. Its answer changes nothing.
-    Discard,
     State,
     SetSync,
     /// `POST /me/keep`: the account stays.
@@ -518,12 +518,12 @@ struct Following {
 pub struct Account {
     site: Option<Site>,
     key_target: String,
-    revoke_target: String,
+    /// Keys the site still has to cancel, also after a restart.
+    leaving: Leaving,
     file: Option<PathBuf>,
     jobs: Option<mpsc::Sender<net::Job>>,
     phase: Phase,
     token: Option<Zeroizing<String>>,
-    revoke: Option<Zeroizing<String>>,
     saved: Saved,
     history_paused: bool,
     problem: Option<Problem>,
@@ -532,8 +532,6 @@ pub struct Account {
     /// The sign-in that waits for the browser: its number and its own cancel switch.
     sign_in: Option<(u32, Arc<AtomicBool>)>,
     attempts: u32,
-    /// Keys to cancel on the site that couldn't wait in Credential Manager because one already waits there.
-    discard: Vec<Zeroizing<String>>,
     /// The library's paths, to tell a song named by its tags from one named after its file.
     paths: Option<Arc<Indexes>>,
     pages_in_a_row: u8,
@@ -639,18 +637,18 @@ impl Account {
         data_dir: Option<&Path>,
         paths: Option<Arc<Indexes>>,
     ) -> Self {
-        let site = Site::from_build();
-        let jobs = site
-            .as_ref()
-            .and_then(|site| net::start(site.clone(), back));
-        let mut account = Self::blank(site, jobs, data_dir);
+        let mut account = Self::blank(Site::from_build(), None, data_dir);
         account.paths = paths;
+        account.jobs = account
+            .site
+            .clone()
+            .and_then(|site| net::start(site, back, account.leaving.clone()));
         if account.jobs.is_none() {
             return account;
         }
-        account.revoke = read_text(&account.revoke_target);
+        account.leaving.read();
         account.token = read_text(&account.key_target);
-        if account.token.is_some() && account.revoke.as_deref() == account.token.as_deref() {
+        if (account.token.as_deref()).is_some_and(|token| account.leaving.waits(token)) {
             // A sign-out whose key couldn't be deleted: it stays signed out.
             let _ = delete_key(&account.key_target);
             account.token = None;
@@ -685,11 +683,10 @@ impl Account {
             jobs,
             site,
             key_target: format!("{KEY_TARGET}{suffix}"),
-            revoke_target: format!("{REVOKE_TARGET}{suffix}"),
+            leaving: Leaving::new(format!("{REVOKE_TARGET}{suffix}")),
             file: data_dir.map(|dir| dir.join(STATE_FILE)),
             phase: Phase::SignedOut,
             token: None,
-            revoke: None,
             saved: Saved::default(),
             history_paused: false,
             problem: None,
@@ -697,7 +694,6 @@ impl Account {
             busy: None,
             sign_in: None,
             attempts: 0,
-            discard: Vec::new(),
             paths: None,
             pages_in_a_row: 0,
             failures: 0,
@@ -996,10 +992,11 @@ impl Account {
         }
         self.following = None;
         if let Some(token) = self.token.take() {
-            let _ = delete_key(&self.key_target);
+            // First it waits as signed out, then it goes as signed in: nothing in between can lose it.
             if ask_site {
                 self.cancel_on_site(token);
             }
+            let _ = delete_key(&self.key_target);
         }
         self.stop_sign_in();
         // The next account starts its own times.
@@ -1047,19 +1044,16 @@ impl Account {
         self.phase == Phase::Waiting && self.sign_in.as_ref().is_some_and(|(id, _)| *id == attempt)
     }
 
-    /// A key Banana won't keep is cancelled on the site, so it doesn't stay valid there. The first waits in Credential
-    /// Manager, so a quit doesn't lose it; any further one waits in memory.
+    /// A key Banana won't keep is cancelled on the site, so it doesn't stay valid there.
     fn cancel_on_site(&mut self, token: Zeroizing<String>) {
-        if self.revoke.is_none() {
-            let _ = write_key(
-                &self.revoke_target,
-                "Banana account sign-out",
-                token.as_bytes(),
-            );
-            self.revoke = Some(token);
-        } else if self.discard.len() < 8 {
-            self.discard.push(token);
-        }
+        self.leaving.add(token);
+        self.no_wait();
+    }
+
+    /// The next call goes at once: the site just answered, or the listener signed out.
+    fn no_wait(&mut self) {
+        self.failures = 0;
+        self.next_try = None;
     }
 
     fn done(&mut self, done: Done, router: &mut Router) {
@@ -1100,6 +1094,7 @@ impl Account {
                     ..Saved::default()
                 };
                 self.problem = None;
+                self.no_wait();
                 self.sync_told = false;
                 self.next_state = Some(now);
                 self.next_likes_down = Some(now);
@@ -1143,20 +1138,10 @@ impl Account {
         now: Instant,
     ) {
         if kind == Kind::Revoke {
-            // Done, or the site no longer knows the key: either way it's over.
-            if matches!(status, 200..=299 | 401) {
-                let _ = delete_key(&self.revoke_target);
-                self.revoke = None;
+            // The account's thread has taken the key out when it's over.
+            if net::key_is_over(status) {
+                self.no_wait();
             } else {
-                self.failed(now);
-            }
-            return;
-        }
-        if kind == Kind::Discard {
-            // The key sent is the first; one added while the call was out waits behind it.
-            if matches!(status, 200..=299 | 401) && !self.discard.is_empty() {
-                self.discard.remove(0);
-            } else if !matches!(status, 200..=299 | 401) {
                 self.failed(now);
             }
             return;
@@ -1245,8 +1230,7 @@ impl Account {
             }
             _ => return self.failed(now),
         }
-        self.failures = 0;
-        self.next_try = None;
+        self.no_wait();
         if self.problem == Some(Problem::Offline) {
             self.problem = None;
         }
@@ -1259,7 +1243,6 @@ impl Account {
         }
         match kind {
             Kind::Revoke
-            | Kind::Discard
             | Kind::NowPut
             | Kind::NowClear
             | Kind::FriendsNow
@@ -1575,7 +1558,7 @@ impl Account {
 
     /// When the next call is due, by the same rules as [`Account::step`], ignoring the wait after a failure.
     fn next_call(&self, now: Instant) -> Option<Instant> {
-        if self.revoke.is_some() || !self.discard.is_empty() {
+        if !self.leaving.is_empty() {
             return Some(now);
         }
         if !self.signed_in() {
@@ -1635,22 +1618,11 @@ impl Account {
             return;
         }
         self.next_try = None;
-        if let Some(token) = &self.revoke {
-            let token = token.clone();
+        if let Some(token) = self.leaving.first() {
             return self.send(net::Job::call(
                 Kind::Revoke,
                 "POST",
-                "/api/v1/device/revoke",
-                None,
-                token,
-            ));
-        }
-        if let Some(token) = self.discard.first() {
-            let token = token.clone();
-            return self.send(net::Job::call(
-                Kind::Discard,
-                "POST",
-                "/api/v1/device/revoke",
+                net::REVOKE,
                 None,
                 token,
             ));
@@ -2089,16 +2061,10 @@ impl Account {
     /// What the site hears when Banana ends, the most important first. The site forgets the song and that this Banana is
     /// open by itself, and the rest stays on disk until the site has it, so a call left out is made up for later.
     fn last_calls(&mut self) -> Vec<net::LastCall> {
-        let mut calls = Vec::new();
         // A sign-out clears the song playing now too.
-        if let Some(token) = self.revoke.clone().filter(|_| !self.sending(Kind::Revoke)) {
-            calls.push(net::LastCall::new(
-                "POST",
-                "/api/v1/device/revoke",
-                None,
-                token,
-            ));
-        }
+        let mut calls: Vec<_> = (self.leaving.all().into_iter())
+            .map(|token| net::LastCall::new("POST", net::REVOKE, None, token))
+            .collect();
         let Some(token) = self.token.clone() else {
             return calls;
         };
