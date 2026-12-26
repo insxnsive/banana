@@ -59,33 +59,36 @@ function allWordsMatch(textWords, queryWords) {
 /* Counts how many query words each field covers, in field priority order. A multi-word query may be spread across
    title, artist and album, and extra words only lower the coverage instead of removing the item from results. */
 function wordsCovered(queryWords, fields, significant) {
-  const remaining = queryWords.slice();
-  const sig = new Set(significant);
-  const counts = fields.map(() => 0);
-  const sigCounts = fields.map(() => 0);
+  const total = queryWords.length;
+  const counts = new Array(fields.length).fill(0), sigCounts = new Array(fields.length).fill(0);
   let matched = 0, significantMatched = 0, solid = false;
-  // A word that can stand for an item on its own: three letters or more (or not Latin), and either a whole word of the
-  // item or the last typed word, which may still be unfinished. So "ele é 157" does not bring in "Electronic".
-  const whole = new Set(fields.flatMap(field => words(field || '')));
-  const standsAlone = (word, q) => !LATIN_SHORT.test(word) && (q === queryWords.length - 1 || whole.has(word));
-  for (let f = 0; f < fields.length; f++) {
+  // This runs for every song at each letter typed, so lists are made only once something matches.
+  let taken = null, whole = null;
+  for (let f = 0; f < fields.length && matched < total; f++) {
     const targetWords = words(fields[f] || '');
-    const used = new Set();
-    for (let q = 0; q < remaining.length; q++) {
-      const word = remaining[q];
-      if (!word) continue;
+    if (!targetWords.length) continue;
+    let used = null;
+    for (let q = 0; q < total; q++) {
+      const word = queryWords[q];
+      if (!word || (taken && taken[q])) continue;
       let found = -1;
       for (let i = 0; i < targetWords.length; i++) {
-        if (!used.has(i) && wordHit(targetWords[i], word)) { found = i; break; }
+        if (!(used && used[i]) && wordHit(targetWords[i], word)) { found = i; break; }
       }
-      if (found >= 0) {
-        used.add(found); counts[f]++; matched++;
-        if (sig.has(word)) { sigCounts[f]++; significantMatched++; solid ||= standsAlone(word, q); }
-        remaining[q] = '';
+      if (found < 0) continue;
+      (used || (used = []))[found] = true;
+      (taken || (taken = []))[q] = true;
+      counts[f]++; matched++;
+      if (!significant.has(word)) continue;
+      sigCounts[f]++; significantMatched++;
+      // A word that can stand for an item on its own: three letters or more (or not Latin), and either a whole word of the
+      // item or the last typed word, which may still be unfinished. So "ele é 157" does not bring in "Electronic".
+      if (!solid && !LATIN_SHORT.test(word)) {
+        solid = q === total - 1 || (whole || (whole = new Set(fields.flatMap(field => words(field || ''))))).has(word);
       }
     }
   }
-  return {counts, sigCounts, matched, significantMatched, solid, total: queryWords.length};
+  return {counts, sigCounts, matched, significantMatched, solid, total};
 }
 
 /* An item matching every typed word is in. One matching only some of them needs a word that can stand alone, and a
@@ -213,7 +216,7 @@ export function search(catalog, query, source, preferred = R.defaultPrefer[0], e
   const multi = queryWords.length > 1;
   const contentWords = multi ? queryWords.filter(w => !STOP_WORDS.has(w)) : queryWords;
   const allStop = multi && !contentWords.length;
-  const significant = allStop ? queryWords : contentWords;
+  const significant = new Set(allStop ? queryWords : contentWords);
   const qNorm = normalize(query);
   const containsQuery = allowContains(qNorm) ? qNorm : '';
   const hasContains = text => !!containsQuery && normalize(text).includes(containsQuery);

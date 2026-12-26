@@ -68,6 +68,10 @@ test('one weak word of a longer search brings in nothing, and a playlist is name
  const held=search(CAT(catalog.songs,[],[],[{id:'mix',name:'Electronic',src:'library',songs:['sheik'],pop:0}]),'ele é 157','all').yours;
  assert.deepEqual(held.map(p=>[p.id,p.hits]),[['mix',1]],'a playlist holding a match is still listed, by its songs');
 });
+test('a word that only starts a title word counts on its own when another field holds it whole',()=>{
+ const catalog=CAT([S('whole','Nightfall','Someone','Night'),S('start','Nightfall','Someone','Dusk')]);
+ assert.deepEqual(search(catalog,'night zzz','all').songs.map(s=>s.id),['whole']);
+});
 test('His World ranks the Apple-first Sonic original above exact-title covers',()=>{
  const r=search(data,'His World','all');
  assert.equal(r.top&&r.top.kind+':'+r.top.id,'song:s1');
