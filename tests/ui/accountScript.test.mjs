@@ -21,7 +21,7 @@ function page() {
  const store = { likes: new Set(), appleLikes: {}, scLikes: {} };
  const Lib = { data: {}, songs: new Map() };
  const state = {
-  store, Lib, APPLE_LIKES_MAX: 3,
+  store, Lib, APPLE_LIKES_MAX: 3, beforeWrite: new Set(),
   artistName: s => s.artistName || '', albumTitle: s => s.albumName || '',
   nextAppleLikeAt: list => Math.max(0, ...Object.values(list).map(r => r.likedAt)) + 1,
   trimAppleLikes(list = store.appleLikes) {
@@ -60,6 +60,8 @@ function page() {
  const tick = () => new Promise(r => setTimeout(r, 0));
  return {
   sent, store, Lib,
+  /* What state.js does right before the lists go to the host. */
+  beforeWrite() { for (const f of state.beforeWrite) f(); },
   status: s => context.window.__bananaAccount({ available: true, state: 'signedIn', sync: true, ...s }),
   async watch() { await intervals[0](); await tick(); },
   card: () => body[0] ?? null,
@@ -96,6 +98,53 @@ test('a real unlike still goes, also of the oldest one', async () => {
  delete p.store.appleLikes['1'];
  await p.watch();
  assert.deepEqual(p.likes().map(c => [c.ref, c.liked]), [['1', false]]);
+});
+
+test('a like and an unlike reach the host before the lists are saved, without waiting for the next look', async () => {
+ const p = page();
+ p.store.appleLikes = Object.fromEntries([apple(1, 10)]);
+ p.status({});
+ await p.watch();
+ p.store.appleLikes['2'] = apple(2, 20)[1];
+ p.beforeWrite();
+ assert.deepEqual(p.likes().map(c => [c.ref, c.liked]), [['2', true]]);
+ delete p.store.appleLikes['1'];
+ p.beforeWrite();
+ await p.watch();
+ assert.deepEqual(p.likes().map(c => [c.ref, c.liked]), [['2', true], ['1', false]], 'each goes once');
+});
+
+test('a change made before the first word on the account still goes, and the likes from before do not', async () => {
+ const p = page();
+ p.store.likes.add('l.1');
+ p.store.appleLikes = Object.fromEntries([apple(1, 10)]);
+ await p.tick();
+ // The library comes after the lists; its song is then unliked, and another one liked.
+ p.Lib.songs.set('l.1', { id: 'l.1', title: 'Here', artistName: 'Band', durationMs: 100000, identity: { local: 'l.1' } });
+ p.store.likes.delete('l.1');
+ p.store.appleLikes['2'] = apple(2, 20)[1];
+ p.beforeWrite();
+ assert.deepEqual(p.likes(), [], 'nobody is known to be signed in yet');
+ // A like from the website in that first word is not the listener's own.
+ p.status({ likesIn: [{ songId: 'dddddddddd', liked: true, song: { title: 'Song 3', artist: 'Band', source: 'apple', ref: '3' } }] });
+ await p.tick(); await p.tick();
+ assert.ok(p.store.appleLikes['3']);
+ await p.watch();
+ assert.deepEqual(p.likes().map(c => [c.ref ?? c.local, c.liked]).sort(), [['2', true], ['l.1', false]]);
+});
+
+test('likes made signed out or with Sync off are not sent later', async () => {
+ for (const off of [{ state: 'signedOut' }, { sync: false }]) {
+  const p = page();
+  await p.tick();
+  p.status(off);
+  p.store.appleLikes = Object.fromEntries([apple(1, 10)]);
+  p.beforeWrite();
+  p.status({ askOld: true });
+  await p.watch();
+  p.beforeWrite();
+  assert.deepEqual(p.likes(), []);
+ }
 });
 
 test('every site like handed over is answered, also one with no place on this PC', async () => {
