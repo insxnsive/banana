@@ -23,13 +23,13 @@ const screen = (scale, zoom = 100) => { globalThis.devicePixelRatio = scale; sto
 // `width` is what the cards share, without the page's own margins.
 const page = width => { env.el('#view').clientWidth = width + 80; measureCols(); };
 
-test('a cover from your files loads its small copy where that is as sharp as the whole picture', () => {
+test('a cover from your files loads its small copy where that looks like the whole picture', () => {
  screen(1);
  assert.equal(artHtml(fileCover(album), '', {px: 44}), '<span class="art "><img alt="" src="' + JPG + '" data-tint-src srcset="' + SMALL + '"></span>');
  assert.deepEqual(offered(artHtml(fileCover({cover: album.cover, art: '/art/' + HEX + '.png'}), '', {px: 44})), ['/art/' + HEX + '.small.png']);
  for (const [px, scale, zoom, fits] of [
-  [44, 1, 100, true], [44, 3, 120, true], [240, 1, 100, true], [241, 1, 100, false], [192, 1.25, 100, true],
-  [192, 1.25, 110, false], [192, 1.5, 100, false], [140, 1.5, 100, true], [140, 2, 100, false], [undefined, 1, 100, false]
+  [44, 1, 100, true], [44, 3, 120, true], [302, 1, 100, true], [303, 1, 100, false], [240.2, 1.25, 100, true],
+  [240, 1.25, 110, false], [240, 1.5, 100, false], [192, 1.5, 100, true], [140, 2, 100, true], [140, 2.25, 100, false], [undefined, 1, 100, false]
  ]) {
   screen(scale, zoom);
   assert.deepEqual(offered(artHtml(fileCover(album), '', {px})), [fits ? SMALL : undefined], px + ' px at ' + scale + ' and ' + zoom + ' %');
@@ -38,6 +38,13 @@ test('a cover from your files loads its small copy where that is as sharp as the
  // The host has none for a picture that came from a service, and a placeholder is no picture.
  assert.deepEqual(offered(artHtml({cover: album.cover, art: JPG}, '', {px: 44})), [undefined]);
  assert.deepEqual(offered(artHtml(fileCover({cover: album.cover}), '', {px: 44})), []);
+});
+
+test('at 125% the cards of every window with three or more in a row load the small copy', () => {
+ screen(1.25);
+ // The cards share the width in a row of three to six; past the widest row of six they grow without an end.
+ for (let width = 568; width <= 6 * 241 + 100; width += .4) { page(width); assert.deepEqual(offered(albumCard(album, '')), [SMALL], width + ' px'); }
+ screen(1);
 });
 
 test('rows, cards and artists load the small copy, large covers and the next song the whole picture', () => {
@@ -58,9 +65,9 @@ test('the page is drawn again when its cards need the other picture', () => {
  screen(2); assert.equal(drawn(), true, 'another screen');
  assert.equal(drawn(), false);
  screen(1); drawn();
- page(6 * 235 + 100); assert.equal(drawn(), true, 'other columns');
- page(6 * 245 + 100); assert.equal(drawn(), true, 'the same columns, but wider cards');
- page(6 * 248 + 100); assert.equal(drawn(), false);
+ page(6 * 295 + 100); assert.equal(drawn(), true, 'other columns');
+ page(6 * 305 + 100); assert.equal(drawn(), true, 'the same columns, but wider cards');
+ page(6 * 308 + 100); assert.equal(drawn(), false);
  // The browser only says that the scale is not the one asked about any more, so the next one is asked about each time.
  page(960); measureShelves(); watchScale();
  for (const [from, to] of [[1, 1.5], [1.5, 2]]) {

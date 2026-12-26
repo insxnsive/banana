@@ -64,9 +64,11 @@ export const tokenArt = new Map();
 /* Tokens whose picture the host says it cannot give, so the artist header stops waiting for its banner. Kept by
    ui/artRegistry.js too. */
 export const goneArt = new Set();
-/* The host keeps a small copy of a cover from your files, with a shorter side of 480 pixels (SMALL_COVER_EDGE in art.rs). Its
-   colors have half of them, so up to this many pixels of the screen it looks as sharp as the whole picture. */
-const SMALL_COVER_PX = 240;
+/* The host keeps a small copy of a cover from your files, with a shorter side of 480 pixels (SMALL_COVER_EDGE in art.rs). Up
+   to this many pixels of the screen it looks like the whole picture: its lines are sharper than those of the whole one drawn
+   that small, its colors, which have half the pixels, a little softer. The widest of three cards in a row (241 px, a new window
+   has 240.2) needs 302 of them at 125%. */
+const SMALL_COVER_PX = 302;
 /* Pixels of the screen in one of the page: the screen's own scale and Banana's zoom. */
 export const screenScale = () => (globalThis.devicePixelRatio || 1) * store.settings.zoom / 100;
 export const smallCoverFits = px => px * screenScale() <= SMALL_COVER_PX;
