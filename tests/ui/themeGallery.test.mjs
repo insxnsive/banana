@@ -109,7 +109,11 @@ test('the pressed button stays while its work runs, then hands the keyboard to t
   assert.equal(toggleGallery(), true);
   assert.deepEqual(asked().map(([op]) => op), ['requestThemeGallery']);
   onThemeGallery(list([sea('available')]));
-  // A theme that is no longer in the list leaves the keyboard in the panel.
+  // A removed theme that the gallery doesn't list has no row left: the list takes the keyboard.
+  onThemeGallery(list([sea('installed')], { status: 'unreachable' }));
+  step(at('removeTheme', 'sea'), [remove], () => removeTheme('sea'));
+  assert.deepEqual(step(at('removeTheme', 'sea'), [group], () => onThemeGallery(list([], { status: 'unreachable', answered: { id: 'sea' } }))), [group]);
+  // With the list gone too, the panel takes it.
   assert.deepEqual(step(at('installTheme', 'sea'), [], () => onThemeGallery(list([]))), ['panel']);
  } finally { document.querySelector = real; document.activeElement = null; settings.open = wasOpen; settings.querySelector = find; }
 });

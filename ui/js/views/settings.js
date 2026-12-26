@@ -392,9 +392,11 @@ export function refreshSettings() {
  // Marks and links carry no key: their words or their address find them again.
  const sel = !inside || panelFocused ? null : kit ? kit : a.dataset.set ? '[data-set="' + CSS.escape(a.dataset.set) + '"]' + (a.dataset.val ? '[data-val="' + CSS.escape(a.dataset.val) + '"]' : '') + (a.dataset.band ? '[data-band="' + CSS.escape(a.dataset.band) + '"]' : '') : a.dataset.act ? '[data-act="' + CSS.escape(a.dataset.act) + '"]' + (a.dataset.val ? '[data-val="' + CSS.escape(a.dataset.val) + '"]' : '') + (a.dataset.index ? '[data-index="' + CSS.escape(a.dataset.index) + '"]' : '') + (a.dataset.addon ? '[data-addon="' + CSS.escape(a.dataset.addon) + '"]' : '') + (a.dataset.gid ? '[data-gid="' + CSS.escape(a.dataset.gid) + '"]' : '') : a.dataset.addonRow ? '[data-addon-row="' + CSS.escape(a.dataset.addonRow) + '"]' : a.getAttribute('aria-label') ? '[aria-label="' + CSS.escape(a.getAttribute('aria-label')) + '"]' : a.getAttribute('href') ? 'a[href="' + CSS.escape(a.getAttribute('href')) + '"]' : null;
  renderSettings();
- // In the theme gallery a pressed button gives way to the next one of its theme, or to the list it opened.
+ // In the theme gallery a pressed button gives way to the next one of its theme, or to the list it opened. A removed theme
+ // that the gallery doesn't list loses its row, so the list takes the keyboard.
+ const gone = inside && a.dataset.gid ? '[aria-label="Theme gallery"]' : null;
  const next = !inside ? null : a.dataset.gid ? '[data-gid="' + CSS.escape(a.dataset.gid) + '"]' : a.dataset.act === 'retryThemeGallery' ? '[aria-label="Theme gallery"]' : SOLOIST_ACTS.includes(a.dataset.act) ? SOLOIST_ACTS.map(act => '[data-act="' + act + '"]').join(',#settings .sbody ') : null;
- const target = tabFocused ? $('#tab-' + settingsTab) : closeFocused ? $('#settings [data-act="closeSettings"]') : panelFocused ? $('#setPanel') : sel ? $('#settings .sbody ' + sel) || (next && $('#settings .sbody ' + next)) : null;
+ const target = tabFocused ? $('#tab-' + settingsTab) : closeFocused ? $('#settings [data-act="closeSettings"]') : panelFocused ? $('#setPanel') : sel ? $('#settings .sbody ' + sel) || (next && $('#settings .sbody ' + next)) || (gone && $('#settings .sbody ' + gone)) : null;
  if (target && !target.disabled) target.focus(focusOpts({preventScroll: true}));
  // A control that is gone hands focus to the panel, so it never drops out to the page.
  else if (inside) $('#setPanel')?.focus(focusOpts({preventScroll: true}));
