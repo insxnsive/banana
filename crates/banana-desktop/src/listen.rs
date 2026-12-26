@@ -1641,6 +1641,24 @@ fn now_of(router: &Router, now: Instant) -> Now {
     Now { entry, head }
 }
 
+/// Where the current song stands while its player starts again in the middle of it. From its beginning it is a new start,
+/// as with Repeat one.
+fn stands_at(router: &Router) -> Option<Head> {
+    match router.current_only() {
+        QueueSnapshot::Open {
+            play_pending: true,
+            position_ms: position_ms @ 1..,
+            ..
+        } => Some(Head {
+            heard_ms: position_ms,
+            since: Duration::ZERO,
+            playing: false,
+            now_ms: i64::from(position_ms),
+        }),
+        _ => None,
+    }
+}
+
 impl Listen {
     /// This side's name for the people in a Mash, and with a Banana account its handle and picture (site form). A
     /// running Mash hears the change.
@@ -2278,12 +2296,16 @@ impl Listen {
                 };
             }
         }
+        // The guests heard where this song was, and count on from there: they wait with it while its player starts again.
+        let head = current
+            .head
+            .or_else(|| leading.sent.and_then(|_| stands_at(router)));
         if let Some(Head {
             now_ms: pos,
             playing,
             since,
             ..
-        }) = current.head
+        }) = head
         {
             if leading.joined && leading.song.is_some() {
                 let news = match leading.sent {
@@ -3161,6 +3183,58 @@ mod tests {
             .expect("heard once it plays");
         assert!(head.playing);
         assert_eq!(head.heard_ms, 1000);
+    }
+
+    /// The host's player starts again under the song. The guests count its time on by themselves, so they hear at once that
+    /// it stands still, and where, and again once it plays.
+    #[test]
+    fn the_guests_wait_while_the_hosts_player_starts_again() {
+        use banana_core::player::PlayerReport;
+        let mut router = Router::new(banana_host::HostMode::Demo);
+        router.enable_addons();
+        let mut listen = Listen::new(mpsc::channel().0, None);
+        hosting_on(&mut listen, false);
+        listen.host_event(0, Event::Joined, &mut router);
+        click(&mut router, &spotify_track(1, "Night Drive"));
+        let entry = now_of(&router, Instant::now()).entry.expect("a song").0;
+        let told = |listen: &mut Listen, router: &Router, ms| {
+            let now = Instant::now() + Duration::from_millis(ms);
+            listen.lead(router, now);
+            match &listen.role {
+                Role::Leading(leading) => leading.sent.map(|(playing, pos, _)| (playing, pos)),
+                _ => panic!("not hosting"),
+            }
+        };
+        let plays_at = |router: &mut Router, position_ms| {
+            router.report_addon(PlayerReport::Started { entry });
+            router.report_addon(PlayerReport::Position { entry, position_ms });
+        };
+        assert_eq!(
+            told(&mut listen, &router, 0),
+            None,
+            "a new song: not heard yet"
+        );
+        plays_at(&mut router, 42_000);
+        assert!(matches!(
+            told(&mut listen, &router, 0),
+            Some((true, 42_000..43_000))
+        ));
+        router.report_addon(PlayerReport::Loading { entry });
+        assert_eq!(told(&mut listen, &router, 0), Some((false, 42_000)));
+        assert_eq!(told(&mut listen, &router, 9_000), Some((false, 42_000)));
+        router.relay(Inbound::Command(Command::SeekCommit {
+            position_ms: 90_000,
+        }));
+        assert_eq!(told(&mut listen, &router, 9_500), Some((false, 90_000)));
+        plays_at(&mut router, 90_000);
+        assert!(matches!(
+            told(&mut listen, &router, 0),
+            Some((true, 90_000..91_000))
+        ));
+        // Repeat one starts from the beginning: the guests hear of it once it plays, as before.
+        router.relay(Inbound::Command(Command::SeekCommit { position_ms: 0 }));
+        router.report_addon(PlayerReport::Loading { entry });
+        assert!(stands_at(&router).is_none());
     }
 
     /// A Mash kept playing the same song again and again until somebody skipped. A guest's copy that ended a few seconds

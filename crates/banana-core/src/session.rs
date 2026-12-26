@@ -2627,6 +2627,12 @@ impl Session {
                 changes.state |= std::mem::take(&mut self.apple_started);
                 self.sound_held = None;
             }
+            PlayerReport::Loading { entry }
+                if self.current_is(entry) && self.current_is_external() =>
+            {
+                changes.state |= std::mem::take(&mut self.external_started);
+                self.sound_held = None;
+            }
             PlayerReport::Duration { entry, duration_ms }
                 if self.current_is(entry) && self.current_is_external() =>
             {

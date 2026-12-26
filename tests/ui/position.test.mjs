@@ -7,6 +7,7 @@ import {installEnv} from './env.mjs';
 const env = installEnv();
 globalThis.innerWidth = 1366; globalThis.innerHeight = 900;
 const {onBridge} = await import('../../ui/js/host.js');
+const {nowHtml} = await import('../../ui/js/player/bar.js');
 const {S, curSong, position, setSeekDrag, upTotal} = await import('../../ui/js/state.js');
 const {UP_NEXT_CAP, upMoreHtml} = await import('../../ui/js/player/nowplaying.js');
 
@@ -108,6 +109,26 @@ test('while the sound waits the clock stands where it was and goes on from there
  snapshot({current: sc, positionMs: 20});
  now += 100;
  assert.equal(position(), 120);
+});
+
+test('while the player of a song starts again its time stands still, and goes on from there', () => {
+ const current = entry(7, {addon: {source: 'spotify', id: 'made-up'}});
+ snapshot({current, positionMs: 0});
+ at(7, 42000);
+ now += 700;
+ assert.equal(position(), 42700);
+ at(7, 42710);
+ snapshot({current, playing: false, playPending: true, positionMs: 42710});
+ for (const wait of [1000, 9000]) { now += wait; assert.equal(position(), 42710); }
+ assert.match(nowHtml(curSong()), /Starting\.\.\./);
+ // A seek while it starts.
+ snapshot({current, playing: false, playPending: true, positionMs: 90000});
+ now += 3000;
+ assert.equal(position(), 90000);
+ snapshot({current, positionMs: 90000});
+ at(7, 90000);
+ now += 200;
+ assert.equal(position(), 90200);
 });
 
 test('Up next says how many songs it does not hold, after the last row it draws', () => {

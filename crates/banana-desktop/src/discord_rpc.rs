@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::VecDeque,
     io::{self, Read, Write},
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex, PoisonError},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -1048,23 +1048,42 @@ impl DiscordPresence {
     }
 
     /// Shows what the queue is at. While a song is still starting the card stays as it is: the song is not heard yet, and
-    /// calling it paused would be wrong.
+    /// calling it paused would be wrong. When its player starts again in the middle of it, the card shows no time until it
+    /// is heard, because Discord counts a time on by itself.
     pub(crate) fn show(
         &self,
         enabled: bool,
         snapshot: Option<&QueueSnapshot>,
         track: Option<PresenceTrack>,
     ) {
-        let starting = matches!(
-            snapshot,
+        let starting = match snapshot {
             Some(QueueSnapshot::Open {
                 play_pending: true,
+                current,
+                position_ms,
                 ..
-            })
-        );
-        if !(enabled && starting) {
-            self.update(enabled, track);
+            }) if enabled => current.as_ref().map(|view| (view.entry.id, *position_ms)),
+            _ => return self.update(enabled, track),
+        };
+        // From its beginning it is a new start, as with Repeat one.
+        if let Some((entry, 1..)) = starting
+            && let Some(shown) = self.shown().filter(|shown| shown.entry == entry)
+            && shown.playing
+        {
+            self.update(
+                true,
+                Some(PresenceTrack {
+                    elapsed_ms: None,
+                    ..shown
+                }),
+            );
         }
+    }
+
+    /// The card as it was last handed in.
+    fn shown(&self) -> Option<PresenceTrack> {
+        let state = self.shared.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.track.clone()
     }
 
     /// Updates the desired state without ever blocking on the pipe.
@@ -2513,6 +2532,46 @@ mod tests {
             updates.recv_timeout(wait).expect("next")["details"],
             "Song 2"
         );
+    }
+
+    #[test]
+    fn the_card_shows_no_time_while_the_songs_player_starts_again() {
+        let (presence, updates) = paced(Duration::from_secs(2));
+        let next = || {
+            updates
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a card")
+        };
+        let starting = |position_ms| {
+            let mut snapshot = sample_snapshot("Song 1", "Artist", None, false, position_ms, None);
+            if let QueueSnapshot::Open { play_pending, .. } = &mut snapshot {
+                *play_pending = true;
+            }
+            let track = presence_from_snapshot(&snapshot, DiscordCard::default(), no_art, |_| None);
+            (snapshot, track.expect("a song"))
+        };
+        let (_, song) = starting(42_000);
+        let plays = PresenceTrack {
+            playing: true,
+            elapsed_ms: Some(42_000),
+            ..song
+        };
+        presence.update(true, Some(plays.clone()));
+        assert!(next()["timestamps"]["start"].is_u64());
+        // From its beginning, as with Repeat one, the card stays as it is.
+        let (snapshot, track) = starting(0);
+        presence.show(true, Some(&snapshot), Some(track));
+        assert!(updates.recv_timeout(Duration::from_millis(300)).is_err());
+        for _ in 0..2 {
+            let (snapshot, track) = starting(42_000);
+            presence.show(true, Some(&snapshot), Some(track));
+        }
+        let card = next();
+        assert_eq!(card["details"], "Song 1");
+        assert_eq!(card.get("timestamps"), None);
+        assert!(!card.to_string().contains("Paused"));
+        presence.show(true, None, Some(plays));
+        assert!(next()["timestamps"]["start"].is_u64());
     }
 
     #[test]

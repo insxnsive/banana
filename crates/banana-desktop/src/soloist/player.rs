@@ -93,6 +93,8 @@ struct Play {
     seek_on_start: Option<u32>,
     /// When Banana last sent a seek, in Unix ms: a report from before it may still come.
     seek_sent_ms: Option<i64>,
+    /// Where the song was when Banana sent that seek.
+    seek_from_ms: u32,
     /// Where the song was at a wall-clock moment, for the position between Soloist's rare reports.
     anchor: Option<Position>,
     reported_at: Option<Instant>,
@@ -156,6 +158,11 @@ impl SoloistPlayer {
         self.play.as_ref().map_or(0, |play| play.position_ms)
     }
 
+    /// Where the song is at `now_ms`, also between two reports of a playing one.
+    pub fn place_ms(&self, now_ms: i64) -> u32 {
+        self.position_now(now_ms)
+    }
+
     /// The volume Banana wants, 0 to 100.
     pub fn volume(&self) -> u8 {
         self.volume
@@ -210,6 +217,7 @@ impl SoloistPlayer {
                 }
             }
             &PlayerCommand::Seek { position_ms } => {
+                let from = self.position_now(now_ms);
                 if let Some(play) = &mut self.play {
                     play.position_ms = position_ms;
                     if play.sent && !play.ended {
@@ -220,6 +228,7 @@ impl SoloistPlayer {
                             });
                             remote.send(&Command::Seek(position_ms));
                             play.seek_sent_ms = Some(now_ms);
+                            play.seek_from_ms = from;
                         } else {
                             play.seek_on_start = Some(position_ms);
                         }
@@ -303,6 +312,7 @@ impl SoloistPlayer {
             answer_by: None,
             seek_on_start: None,
             seek_sent_ms: None,
+            seek_from_ms: 0,
             anchor: None,
             reported_at: None,
             repeat_checked: false,
@@ -554,6 +564,7 @@ impl SoloistPlayer {
                     if let Some(from) = from {
                         remote.send(&Command::Seek(from));
                         play.seek_sent_ms = Some(now_ms);
+                        play.seek_from_ms = 0;
                     }
                     self.log.line("song started");
                     self.reports.push(PlayerReport::Started { entry });
@@ -612,6 +623,17 @@ impl SoloistPlayer {
             remote.send(&Command::Pause);
             self.end();
             return;
+        }
+        // A report from before a seek Banana sent just now tells the old place: the time would jump there and back.
+        if let Some(since) = play
+            .seek_sent_ms
+            .map(|sent| now_ms.saturating_sub(sent))
+            .filter(|since| (0..SEEK_REPORTS_MS).contains(since))
+        {
+            let old = u64::from(play.seek_from_ms).saturating_add(since.unsigned_abs());
+            if back_at.abs_diff(old) < back_at.abs_diff(u64::from(was)) {
+                return;
+            }
         }
         play.anchor = Some(position);
         if play.started {

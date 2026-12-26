@@ -19,7 +19,8 @@
 //!
 //! When Soloist goes away by itself under a playing song (it ends with an error, or its connection is lost twice), it is
 //! started once more for that song, which goes on from where it was. If that fails too, or it goes away again during the
-//! same song, the song fails. A paused song, a normal quit and "Use Soloist" turned off start nothing.
+//! same song, the song fails. A paused song, a normal quit and "Use Soloist" turned off start nothing. Until it plays
+//! again, the song counts as starting and its time stands still.
 
 use super::player::SoloistPlayer;
 use super::runner::{Launcher, Soloist, State, View};
@@ -601,12 +602,13 @@ impl SpotifyRoute {
                 {
                     // It signs in again: the song goes on from here after that, or on the add-on. A paused one waits for
                     // Play.
-                    window.position_ms = self.player.position_ms();
+                    window.position_ms = self.player.place_ms(now_ms);
                     window.playing = self.player.is_playing();
+                    let position_ms = window.position_ms;
                     self.parked = !window.playing;
                     self.player.stop(&mut self.soloist);
-                    if !self.parked {
-                        self.wait(entry, false, now);
+                    if !self.parked && self.wait(entry, false, now) {
+                        self.stands_still(entry, position_ms);
                     }
                 } else if self.player.is_playing()
                     && self.soloist.went_wrong()
@@ -621,10 +623,13 @@ impl SpotifyRoute {
                     self.log
                         .line("song waits: soloist went away, started once more");
                     self.started_again = Some(entry);
-                    window.position_ms = self.player.position_ms();
+                    window.position_ms = self.player.place_ms(now_ms);
                     window.playing = true;
+                    let position_ms = window.position_ms;
                     self.player.stop(&mut self.soloist);
-                    if !self.wait(entry, true, now) {
+                    if self.wait(entry, true, now) {
+                        self.stands_still(entry, position_ms);
+                    } else {
                         self.reports.push(failed(entry));
                     }
                 } else {
@@ -668,6 +673,13 @@ impl SpotifyRoute {
         } else if now.saturating_duration_since(self.used_at) >= IDLE_LIMIT {
             self.stop_idle();
         }
+    }
+
+    /// The song that played waits for Soloist: its time stops at `position_ms`, where it goes on once Soloist plays it.
+    fn stands_still(&mut self, entry: EntryId, position_ms: u32) {
+        self.reports
+            .push(PlayerReport::Position { entry, position_ms });
+        self.reports.push(PlayerReport::Loading { entry });
     }
 
     /// Stops a Soloist that nothing plays on. A paused song keeps its place.
