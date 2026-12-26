@@ -422,12 +422,11 @@ fn opus_files_are_playable_except_surround_and_older_caches_are_read_again() {
     let song = |output: &ScanOutput, name: &str| {
         let (id, path) = output
             .paths
-            .0
             .iter()
             .find(|(_, path)| path.ends_with(name))
             .expect("path is indexed");
         let song = output.library.song(id).expect("song is listed").clone();
-        (song, path.clone())
+        (song, path.to_path_buf())
     };
     let (opus, opus_path) = song(&first, "tone.opus");
     assert_eq!(opus.title.as_str(), "440 Hz Tone");
@@ -978,6 +977,72 @@ mod songs_that_used_to_go_missing {
             .collect();
         released.sort();
         assert_eq!(released, ["2011", "2011-03-28"]);
+    }
+
+    #[test]
+    fn the_library_knows_which_file_names_are_titles_and_an_older_one_is_not_read_again_for_it() {
+        let temp = TempDir::new();
+        let art = TempDir::new();
+        for (name, title) in [
+            ("Blue Monday", Some("Blue Monday")),
+            ("Its OK", Some("It's OK!")),
+            ("Holiday 2026", None),
+            ("03 track", Some("Other Song")),
+        ] {
+            let tag = title.map(|title| format!("TITLE={title}"));
+            let tags: Vec<&[u8]> = tag.iter().map(String::as_bytes).collect();
+            fs::write(
+                temp.path().join(format!("{name}.flac")),
+                flac(&[tags.as_slice()]),
+            )
+            .unwrap();
+        }
+        let known = |paths: &PathIndex| -> BTreeMap<String, Option<bool>> {
+            paths
+                .iter()
+                .map(|(id, path)| {
+                    let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+                    (name, paths.tag_names_file(&LocalId::parse(id).unwrap()))
+                })
+                .collect()
+        };
+        let table = |answers: [Option<bool>; 4]| -> BTreeMap<String, Option<bool>> {
+            ["Blue Monday", "Its OK", "Holiday 2026", "03 track"]
+                .map(str::to_owned)
+                .into_iter()
+                .zip(answers)
+                .collect()
+        };
+        let first = run(temp.path(), &ScanCache::default(), &art);
+        let answers = [Some(true), Some(true), Some(false), Some(false)];
+        assert_eq!(known(&first.paths), table(answers));
+        for (_, path) in first.paths.iter() {
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            assert_eq!(
+                read_tag_names_file(path),
+                table(answers)[name],
+                "the file itself says the same: {name}"
+            );
+        }
+        assert_eq!(read_tag_names_file(&temp.path().join("gone.flac")), None);
+
+        // As Banana 0.2.4 left it. The files hold nothing readable any more, at the same size and date.
+        let mut old = first.cache.clone();
+        for (path, record) in Arc::make_mut(&mut old.records) {
+            record.track.as_mut().unwrap().title_tagged = None;
+            let before = fs::metadata(path).unwrap();
+            fs::write(path, vec![0; before.len() as usize]).unwrap();
+            let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.set_modified(before.modified().unwrap()).unwrap();
+        }
+        let again = run(temp.path(), &old, &art);
+        assert_eq!(again.library, first.library);
+        assert!(
+            Arc::ptr_eq(&again.cache.records, &old.records),
+            "no song was read or saved again"
+        );
+        // Only a name that is the same leaves a question.
+        assert_eq!(known(&again.paths), table([None, None, None, Some(false)]));
     }
 
     #[test]

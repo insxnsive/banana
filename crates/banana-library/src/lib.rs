@@ -12,7 +12,7 @@ mod tests;
 pub use art::{ArtFile, ArtIndex, SmallCovers, small_cover_path};
 pub use banana_ipc::{LocalLibrary, Skipped};
 pub use cache::{CacheError, ScanCache};
-pub use lyrics::{read_lyrics, read_names};
+pub use lyrics::{read_lyrics, read_names, read_tag_names_file};
 pub use lyrics_search::{LyricStamp, LyricWords, MAX_SHOWN_CHARS, fold_words, lyric_stamp};
 
 /// What one scan is asked to do beyond reading the files.
@@ -78,23 +78,36 @@ impl Failure {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct PathIndex(BTreeMap<String, PathBuf>);
+pub struct PathIndex(BTreeMap<String, Listed>);
+
+#[derive(Clone, Debug)]
+struct Listed {
+    path: PathBuf,
+    tag_names_file: Option<bool>,
+}
 
 impl PathIndex {
     pub fn get(&self, id: &LocalId) -> Option<&Path> {
-        self.0.get(id.as_str()).map(PathBuf::as_path)
+        self.path(id.as_str())
+    }
+
+    /// Whether the song's title tag says the same as its file name, so that this name is a title. False for a song the
+    /// library named after its file. None when the names are the same and the song was saved by Banana 0.2.4 or older,
+    /// which did not note where a title came from: only the file can tell, see [`read_tag_names_file`].
+    pub fn tag_names_file(&self, id: &LocalId) -> Option<bool> {
+        self.0.get(id.as_str())?.tag_names_file
     }
 
     /// The file of the song with this id.
     pub fn path(&self, id: &str) -> Option<&Path> {
-        self.0.get(id).map(PathBuf::as_path)
+        self.0.get(id).map(|song| song.path.as_path())
     }
 
     /// Every song's id and file.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Path)> {
         self.0
             .iter()
-            .map(|(id, path)| (id.as_str(), path.as_path()))
+            .map(|(id, song)| (id.as_str(), song.path.as_path()))
     }
 
     pub fn len(&self) -> usize {
@@ -491,6 +504,22 @@ fn hidden(path: &Path, _metadata: &Metadata) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.starts_with('.'))
+}
+
+/// Whether `title` is the name of the file `path`, whatever the case, spaces and marks.
+fn names_file(path: &Path, title: &str) -> bool {
+    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        return false;
+    };
+    let mut letters = plain_letters(title).peekable();
+    title == stem || letters.peek().is_some() && letters.eq(plain_letters(stem))
+}
+
+/// The letters and digits of a name in lower case, to compare names.
+pub fn plain_letters(name: &str) -> impl Iterator<Item = char> {
+    name.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| c.is_alphanumeric())
 }
 
 fn local_id(path: &Path) -> Option<LocalId> {

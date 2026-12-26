@@ -1,4 +1,6 @@
-use crate::{ArtIndex, LocalLibrary, PathIndex, ScanCache, local_id, media::Track};
+use crate::{
+    ArtIndex, Listed, LocalLibrary, PathIndex, ScanCache, local_id, media::Track, names_file,
+};
 use banana_core::ids::{LocalId, TrackIdentity};
 use banana_ipc::{LibAlbum, LibArtist, LibSong};
 use sha2::{Digest, Sha256};
@@ -129,7 +131,15 @@ pub(crate) fn build(cache: &ScanCache, art_dir: &Path) -> (LocalLibrary, PathInd
             for song in group {
                 let title = song.record.title.clone();
                 let id = song.id.as_str().to_owned();
-                paths.0.insert(id.clone(), song.path.to_owned());
+                let listed = Listed {
+                    path: song.path.to_owned(),
+                    tag_names_file: if names_file(song.path, title.as_str()) {
+                        song.record.title_tagged
+                    } else {
+                        Some(false)
+                    },
+                };
+                paths.0.insert(id.clone(), listed);
                 library.songs.push(LibSong {
                     genre_names: [song.record.genre.clone()]
                         .into_iter()

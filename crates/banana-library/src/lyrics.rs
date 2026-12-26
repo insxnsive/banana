@@ -56,6 +56,18 @@ pub fn read_names(path: &Path) -> Option<SongNames> {
     .unwrap_or_default()
 }
 
+/// Whether the song's own title tag says the same as its file name. None when the file cannot be read just now. Reads the
+/// disk, for a song whose saved record does not say it: see [`crate::PathIndex::tag_names_file`].
+pub fn read_tag_names_file(path: &Path) -> Option<bool> {
+    catch_unwind(|| {
+        let (_, tagged, _) = probe(path)?;
+        let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+        let title = media::field(tag, ItemKey::TrackTitle);
+        Some(title.is_some_and(|title| crate::names_file(path, title.as_str())))
+    })
+    .unwrap_or_default()
+}
+
 /// `song.lrc` beside `song.flac`. A link, a hidden file and a file over the size cap are left alone.
 fn sidecar(path: &Path) -> Option<LyricsText> {
     let beside = path.with_extension("lrc");

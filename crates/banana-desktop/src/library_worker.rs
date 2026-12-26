@@ -76,6 +76,13 @@ impl Indexes {
         Arc::clone(&self.paths.read().unwrap_or_else(|e| e.into_inner()))
     }
 
+    /// The song's file, and whether its title tag says the same as its name: see [`PathIndex::tag_names_file`].
+    #[cfg(feature = "listen-together")]
+    pub fn titled(&self, id: &LocalId) -> Option<(PathBuf, Option<bool>)> {
+        let paths = self.paths();
+        Some((paths.get(id)?.to_path_buf(), paths.tag_names_file(id)))
+    }
+
     /// Replaces both tables. A reader sees the old pair or the new one, never a mix of the two.
     pub fn swap(&self, paths: PathIndex, art: ArtIndex) {
         // Art first: a new library never points at art that is not listed yet.

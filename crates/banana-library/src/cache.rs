@@ -333,6 +333,7 @@ mod size_tests {
                     embedded_art: Some(format!("art/{}", "0".repeat(64))),
                     opus_channels: None,
                     single: false,
+                    title_tagged: Some(true),
                 })
             } else {
                 Err(Failure::Unreadable)
