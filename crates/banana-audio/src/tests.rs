@@ -576,6 +576,36 @@ fn reports_can_be_drained_while_resolution_is_blocked() {
 }
 
 #[test]
+fn the_decoder_rests_while_nothing_plays_and_wakes_for_a_command() {
+    let files = Fixtures::new();
+    let path = files.write("rest.wav", &wav(RATE, RATE, |_| 16384));
+    let mut harness = Harness::new([(1, path)]);
+    harness.load(1, slot(1), [None, None], false);
+    let turns = |harness: &Harness| harness.engine.controls.feed.turns.load(Ordering::Acquire);
+    let rests = |harness: &Harness| {
+        let before = turns(harness);
+        thread::sleep(Duration::from_millis(400));
+        turns(harness) <= before + 1
+    };
+    wait(|| rests(&harness));
+
+    // Playing, it turns at its usual speed again, and the whole song is heard.
+    harness.send(PlayerCommand::Play);
+    harness.primed();
+    assert!(!rests(&harness));
+    harness.advance(1_100);
+    harness.until(|reports| {
+        reports.contains(&PlayerReport::Ended {
+            entry: EntryId::from_raw(1),
+        })
+    });
+
+    // After its end nothing is left to do, and a pause must not keep it awake either.
+    harness.send(PlayerCommand::Pause);
+    wait(|| rests(&harness));
+}
+
+#[test]
 fn cubic_volume_ramps_for_ten_milliseconds() {
     let files = Fixtures::new();
     let path = files.write("gain.wav", &wav(RATE, RATE, |_| 16384));

@@ -8,10 +8,10 @@ use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use banana_core::sound::{Loudness, LoudnessSource, Normalization};
 use symphonia::core::meta::{MetadataRevision, RawValue, StandardTag, Tag};
@@ -485,45 +485,34 @@ impl Analyzer {
                         map.remove(key);
                     }
                 };
-                loop {
-                    match queue.recv_timeout(Duration::from_millis(50)) {
-                        Ok(key) => {
-                            if !still_wanted(&key) {
-                                forget(&key);
-                                continue;
+                // Ends when the engine drops its side of the queue.
+                while let Ok(key) = queue.recv() {
+                    if !still_wanted(&key) {
+                        forget(&key);
+                        continue;
+                    }
+                    let known = results
+                        .lock()
+                        .is_ok_and(|map| matches!(map.get(&key), Some(Entry::Done(_))));
+                    if known {
+                        continue;
+                    }
+                    // The song may be wanted again by the time this ends, after a seek, so a
+                    // measurement that was told to stop is forgotten whatever the list says now.
+                    let told_to_stop = std::cell::Cell::new(false);
+                    let measured = catch_unwind(AssertUnwindSafe(|| {
+                        measure(&key.0, &|| {
+                            let give_up = stop() || !still_wanted(&key);
+                            if give_up {
+                                told_to_stop.set(true);
                             }
-                            let known = results
-                                .lock()
-                                .is_ok_and(|map| matches!(map.get(&key), Some(Entry::Done(_))));
-                            if known {
-                                continue;
-                            }
-                            // The song may be wanted again by the time this ends, after a seek, so a
-                            // measurement that was told to stop is forgotten whatever the list says now.
-                            let told_to_stop = std::cell::Cell::new(false);
-                            let measured = catch_unwind(AssertUnwindSafe(|| {
-                                measure(&key.0, &|| {
-                                    let give_up = stop() || !still_wanted(&key);
-                                    if give_up {
-                                        told_to_stop.set(true);
-                                    }
-                                    give_up
-                                })
-                            }));
-                            if matches!(measured, Ok(None))
-                                && (told_to_stop.get() || !still_wanted(&key))
-                            {
-                                forget(&key);
-                            } else if let Ok(mut map) = results.lock() {
-                                map.insert(key, Entry::Done(measured.unwrap_or(None)));
-                            }
-                        }
-                        Err(RecvTimeoutError::Timeout) => {
-                            if stop() {
-                                return;
-                            }
-                        }
-                        Err(RecvTimeoutError::Disconnected) => return,
+                            give_up
+                        })
+                    }));
+                    if matches!(measured, Ok(None)) && (told_to_stop.get() || !still_wanted(&key)) {
+                        forget(&key);
+                    } else if let Ok(mut map) = results.lock() {
+                        map.insert(key, Entry::Done(measured.unwrap_or(None)));
                     }
                 }
             });
@@ -811,7 +800,7 @@ mod tests {
 
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     fn key(name: &str) -> Key {
         (PathBuf::from(name), 1, 1)

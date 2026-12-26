@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
@@ -342,12 +342,35 @@ impl Shaper {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Progress {
     pub(crate) submitted: AtomicU64,
     pub(crate) latency_ns: AtomicU64,
+    /// When the output took the last block, in nanoseconds after `epoch`.
+    taken_ns: AtomicU64,
+    epoch: Instant,
     // Zero means the stream has no gain to carry forward yet.
     loudness_gain: AtomicU32,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self {
+            submitted: AtomicU64::new(0),
+            latency_ns: AtomicU64::new(0),
+            taken_ns: AtomicU64::new(0),
+            epoch: Instant::now(),
+            loudness_gain: AtomicU32::new(0),
+        }
+    }
+}
+
+impl Progress {
+    /// The last frame the output took and the moment it is heard, the same however late this is asked.
+    pub(crate) fn read(&self) -> (u64, Instant) {
+        let submitted = self.submitted.load(Ordering::Acquire);
+        let after = self.taken_ns.load(Ordering::Relaxed) + self.latency_ns.load(Ordering::Relaxed);
+        (submitted, self.epoch + Duration::from_nanos(after))
+    }
 }
 
 pub(crate) struct Pipe {
@@ -502,6 +525,8 @@ impl Render {
                 latency.as_nanos().min(1_000_000_000) as u64
                     + frames as u64 * 1_000_000_000 / u64::from(self.format.rate)
             };
+            let taken = self.progress.epoch.elapsed().as_nanos() as u64;
+            self.progress.taken_ns.store(taken, Ordering::Relaxed);
             self.progress.latency_ns.store(latency, Ordering::Relaxed);
             self.progress.submitted.store(index, Ordering::Release);
         }

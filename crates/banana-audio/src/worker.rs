@@ -26,6 +26,12 @@ use banana_playback::{OutputMode, OutputPath};
 const RESUME_SWITCH_WAIT: Duration = Duration::from_secs(1);
 const DEVICE_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(2);
+/// How long a turn waits in the middle of a song, with the output's queue well filled (see [`Worker::steady`]).
+const STEADY_POLL: Duration = Duration::from_millis(10);
+/// How long a turn waits once nothing has happened for [`QUIET_AFTER`]. A command still ends the wait at once.
+const IDLE_POLL: Duration = Duration::from_millis(500);
+/// By then the output's queue is full and what was still on its way to the speakers was heard.
+const QUIET_AFTER: Duration = Duration::from_secs(1);
 const POSITION_INTERVAL: Duration = Duration::from_millis(250);
 /// A song that ended earlier than its length said lets the next song reach full level over this long, so it does not jump.
 const FADE_RELEASE: Duration = Duration::from_millis(5);
@@ -160,6 +166,8 @@ struct Worker {
     resampler: ResamplerQuality,
     /// How loud what plays is, for the fullscreen player (see [`Controls::levels`]).
     meter: Option<Meter>,
+    /// The last turn in which something played, moved or was asked for.
+    last_busy: Instant,
 }
 
 pub(crate) fn run(
@@ -210,6 +218,7 @@ pub(crate) fn run(
         overlap_declined: None,
         resampler: ResamplerQuality::default(),
         meter: None,
+        last_busy: Instant::now(),
     };
     worker.report(PlayerReport::Ready);
     let mut last_panic = None;
@@ -245,9 +254,20 @@ impl Worker {
         }
         self.observe();
         for event in events.try_iter() {
+            self.last_busy = Instant::now();
             self.device(event);
         }
-        match commands.recv_timeout(POLL) {
+        let wait = if self.last_busy.elapsed() >= QUIET_AFTER {
+            IDLE_POLL
+        } else if self.steady() {
+            STEADY_POLL
+        } else {
+            POLL
+        };
+        let command = commands.recv_timeout(wait);
+        let asked = command.is_ok();
+        let written = self.written;
+        match command {
             Ok(EngineCmd::Player(cmd)) => self.command(*cmd),
             Ok(EngineCmd::RefreshOutputDevices) => {
                 if let Some(settings) = &self.output_settings {
@@ -264,16 +284,49 @@ impl Worker {
         self.update_device_switch();
         self.release_idle_exclusive();
         self.fill();
+        if asked
+            || self.playing
+            || self.written != written
+            || !self.latency.is_empty()
+            || self.device_switch.is_some()
+            || self.retry.is_some()
+        {
+            self.last_busy = Instant::now();
+        }
         #[cfg(test)]
         self.report_feed();
         true
     }
 
+    /// In the middle of a song, with half of the output's queue or more still to play. Starts, ends, fades and switches
+    /// keep the short turns, so nothing that is timed by them comes later.
+    fn steady(&self) -> bool {
+        self.playing
+            && !self.wait_to_resume
+            && self.overlap.is_none()
+            && self.device_switch.is_none()
+            && self.retry.is_none()
+            && self.controls.playing.load(Ordering::Acquire)
+            && self.spans.len() == 1
+            && self
+                .spans
+                .front()
+                .is_some_and(|span| span.started && span.end.is_none() && span.mix_end.is_none())
+            && self
+                .pipe
+                .as_ref()
+                .is_some_and(|pipe| pipe.ring.slots() <= pipe.ring.buffer().capacity() / 2)
+    }
+
     /// Test only: says how far ahead of the sink the queue is (see [`output::Feed`]).
     #[cfg(test)]
     fn report_feed(&self) {
+        // What a seek threw away was never rendered, but it no longer waits either.
         let rendered = self.pipe.as_ref().map_or(self.written, |pipe| {
-            pipe.progress.submitted.load(Ordering::Acquire)
+            pipe.progress
+                .submitted
+                .load(Ordering::Acquire)
+                .max(self.submitted)
         });
         let feed = &self.controls.feed;
         feed.ahead
@@ -1334,11 +1387,10 @@ impl Worker {
     fn observe(&mut self) {
         let Some(pipe) = &self.pipe else { return };
         let now = Instant::now();
-        let submitted = pipe.progress.submitted.load(Ordering::Acquire);
+        let (submitted, due) = pipe.progress.read();
         if submitted > self.submitted {
             self.submitted = submitted;
-            let delay = Duration::from_nanos(pipe.progress.latency_ns.load(Ordering::Relaxed));
-            self.latency.push_back((now + delay, submitted));
+            self.latency.push_back((due, submitted));
         }
         let mut heard_at = None;
         while self.latency.front().is_some_and(|(due, _)| *due <= now) {
