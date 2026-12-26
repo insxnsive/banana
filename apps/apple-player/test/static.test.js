@@ -300,8 +300,11 @@ test('main wires the media-feature switch, download denial, default lockdown and
     "app.commandLine.appendSwitch('disable-features', switches.DISABLE_FEATURES)",
     'guard.denyDownloads(ses,', 'guard.denyDownloads(session.defaultSession,', 'guard.lockdownContents(wc)', 'guard.bringToFront(child)',
   ]) assert.ok(code.includes(needle), needle);
-  // The switch is set at load time, before the app is ready.
-  assert.ok(code.indexOf("appendSwitch('disable-features'") < code.indexOf('app.whenReady()'));
+  // Set at load time, before the app is ready: Electron refuses the second one later.
+  for (const early of ["appendSwitch('disable-features'", 'app.disableHardwareAcceleration()']) {
+    const at = code.indexOf(early);
+    assert.ok(at > 0 && at < code.indexOf('app.whenReady()'), early);
+  }
   assert.ok(code.indexOf('guard.bringToFront(child)') < code.indexOf('cwc.setWindowOpenHandler'), 'popup comes forward first');
   assert.equal((code.match(/appendSwitch\(\s*'disable-features'/g) || []).length, 1, 'disable-features is set once');
 });

@@ -52,7 +52,7 @@ Before you rename the program again, look for the new name in `https://discord.c
 
 ## The Apple helper
 
-The installer puts the helper in `apple-player\` beside `BananaMusic.exe`. `scripts/stage.mjs` copies the Electron build, compares it with the pinned manifest and adds only the files the helper loads. It refuses anything named like MusicKit JS or the Widevine component, because the helper gets those from Apple and Google while it runs.
+The installer puts the helper in `apple-player\` beside `BananaMusic.exe`. `scripts/stage.mjs` copies the Electron build, compares it with the pinned manifest, removes `dxcompiler.dll` (26 MB, a shader compiler for WebGPU that the helper has no use for) and adds only the files the helper loads. It refuses anything named like MusicKit JS or the Widevine component, because the helper gets those from Apple and Google while it runs.
 
 The packaged copy of `electron.exe` is then renamed to `BananaMusicPlayer.exe` and gets the name "Banana Music Player" and Banana's icon, because Task Manager and Windows' own messages read them from the file. `stage.mjs brand` does this with Electron's `rcedit` and only accepts the pinned `electron.exe`. Electron's version and copyright lines stay in the file. The development copy keeps its name.
 

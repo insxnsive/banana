@@ -26,6 +26,8 @@ const PROGRAM_NAME = 'Banana Music Player';
 const ICON = path.join(root, '..', '..', 'assets', 'brand', 'app-icons', 'windows', 'icon-yellow.ico');
 /** Apple's script and Google's Widevine component load at runtime from their owners. Neither may be shipped. */
 const NOT_OURS = /musickit|widevine/i;
+/** Compiles shaders for WebGPU, which neither window of the helper uses. 26 MB. */
+const UNUSED = 'dxcompiler.dll';
 
 function refuseForeign(folder) {
   const { files, symlinks } = listFiles(folder);
@@ -41,6 +43,7 @@ export function copyHelper(target, dist, manifest) {
   // Checked after the copy, so what was verified is what gets packaged.
   const result = verifyDist(target, manifest);
   if (!result.ok) throw new Error(`the Electron build does not match the pinned manifest${result.error ? `: ${result.error}` : ''}`);
+  fs.rmSync(path.join(target, UNUSED));
   for (const file of APP_FILES) {
     const to = path.join(target, 'app', ...file.split('/'));
     fs.mkdirSync(path.dirname(to), { recursive: true });

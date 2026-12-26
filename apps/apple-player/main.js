@@ -47,6 +47,9 @@ const KEEP_ALIVE = process.argv.includes('--no-exit-on-stdin-close');
 app.commandLine.appendSwitch('disable-breakpad');
 // No Windows media session or hardware media keys: Banana's own pipeline owns them. Set before the app is ready.
 app.commandLine.appendSwitch('disable-features', switches.DISABLE_FEATURES);
+// The player's window is never shown and Apple's sign-in page draws without a graphics card too. So the graphics process
+// stays small and doesn't load the driver. Also before the app is ready.
+app.disableHardwareAcceleration();
 
 protocol.registerSchemesAsPrivileged([
   { scheme: policy.SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },

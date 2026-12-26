@@ -43,7 +43,8 @@ const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 const pinned = { rceditSha256: sha256('tool'), electronExeSha256: sha256('exe') };
 
 test('copy, brand and list lay out the renamed Electron build with the app beside it and name every file with its hash', (t) => {
-  const dist = scratch(t, { 'electron.exe': 'exe', 'resources/default_app.asar': 'asar' });
+  // The shader compiler is part of the build that is compared with the manifest, and is left out after that.
+  const dist = scratch(t, { 'electron.exe': 'exe', 'dxcompiler.dll': 'shaders', 'resources/default_app.asar': 'asar' });
   const target = path.join(scratch(t, {}), 'apple-player');
   copyHelper(target, dist, buildManifest(dist));
   assert.throws(() => listHelper(target), /BananaMusicPlayer\.exe is missing/, 'an unbranded folder is not packaged');
