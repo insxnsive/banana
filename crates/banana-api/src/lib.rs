@@ -47,6 +47,13 @@ pub fn windows_roots() -> ureq::tls::TlsConfig {
         .build()
 }
 
+/// The buffers of one connection, for every download Banana makes itself. ureq takes 128 KiB for each direction and a
+/// connection keeps both while it waits in the pool, so a few services came to megabytes. Every client allows at most
+/// 32 KiB of response headers, which have to fit; a body comes in pieces of at most 16 KiB, as TLS cuts it.
+pub const HTTP_INPUT_BUFFER: usize = 40 * 1024;
+/// A request's address and headers have to fit in this at once: the longest hold a token of a few KiB.
+pub const HTTP_OUTPUT_BUFFER: usize = 16 * 1024;
+
 use banana_core::ids::StorefrontId;
 use banana_core::track::{SourceRef, TrackMeta};
 

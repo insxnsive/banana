@@ -84,6 +84,8 @@ impl Lrclib {
             .max_redirects(0)
             .max_redirects_will_error(false)
             .max_response_header_size(16 * 1024)
+            .input_buffer_size(crate::HTTP_INPUT_BUFFER)
+            .output_buffer_size(crate::HTTP_OUTPUT_BUFFER)
             .http_status_as_error(false)
             .user_agent(user_agent)
             .build()
@@ -360,6 +362,19 @@ mod tests {
         assert!(head.contains("Banana/test (https://example.invalid)"));
         assert!(!head.to_ascii_lowercase().contains("cookie"));
         assert_eq!(format!("{:?}", song()), "Song");
+    }
+
+    #[test]
+    fn long_headers_and_an_answer_larger_than_the_buffers_arrive_whole() {
+        let headers = format!("X-Long: {}\r\n", "h".repeat(15 * 1024));
+        let body = format!(
+            r#"{{"trackName":"{}","plainLyrics":"my last line"}}"#,
+            "n".repeat(5 * crate::HTTP_INPUT_BUFFER)
+        );
+        let Answer::Found(lyrics) = ask(reply("200 OK", &headers, &body)) else {
+            panic!("the answer is read to its end");
+        };
+        assert!(matches!(lyrics.text, LyricsText::Plain(_)));
     }
 
     #[test]

@@ -321,6 +321,8 @@ fn art_agent(timeout: Duration) -> ureq::Agent {
         .proxy(banana_api::system_proxy())
         .max_redirects(0)
         .max_response_header_size(16 * 1024)
+        .input_buffer_size(banana_api::HTTP_INPUT_BUFFER)
+        .output_buffer_size(banana_api::HTTP_OUTPUT_BUFFER)
         .http_status_as_error(false)
         .build()
         .new_agent()

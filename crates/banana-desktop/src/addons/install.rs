@@ -84,6 +84,8 @@ impl GitHub {
                 .max_redirects(0)
                 .http_status_as_error(false)
                 .max_response_header_size(32 * 1024)
+                .input_buffer_size(banana_api::HTTP_INPUT_BUFFER)
+                .output_buffer_size(banana_api::HTTP_OUTPUT_BUFFER)
                 .timeout_connect(Some(CONNECT_TIMEOUT))
                 .timeout_recv_response(Some(IDLE_TIMEOUT))
                 .timeout_global(Some(longest))
