@@ -302,6 +302,22 @@ fn asset(method: &str, url: &str) -> Option<(&'static str, &'static [u8])> {
     }
 }
 
+// The hidden player can draw in software. Letting WebView2 lower its
+// priority can delay the first reply from the widget on a busy PC.
+#[cfg(any(windows, test))]
+fn player_browser_arguments(device: bool) -> String {
+    format!(
+        "--disable-gpu --disable-renderer-backgrounding \
+         --autoplay-policy=no-user-gesture-required --disable-features={}{}",
+        banana_os::CHROMIUM_DISABLE_MEDIA_FEATURES,
+        if device {
+            " --enable-features=SpeakerSelection"
+        } else {
+            ""
+        }
+    )
+}
+
 #[cfg(windows)]
 pub mod windows {
     use super::state::BridgeState;
@@ -417,15 +433,7 @@ pub mod windows {
                 .with_browser_accelerator_keys(false)
                 .with_default_context_menus(false)
                 .with_download_started_handler(|_, _| false)
-                .with_additional_browser_args(format!(
-                    "--autoplay-policy=no-user-gesture-required --disable-features={}{}",
-                    banana_os::CHROMIUM_DISABLE_MEDIA_FEATURES,
-                    if device {
-                        " --enable-features=SpeakerSelection"
-                    } else {
-                        ""
-                    }
-                ))
+                .with_additional_browser_args(super::player_browser_arguments(device))
                 .with_https_scheme(true)
                 .with_custom_protocol("banana-soundcloud".into(), |_, request| {
                     let route = asset(request.method().as_str(), &request.uri().to_string());
@@ -534,6 +542,24 @@ pub mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_player_switches_stay_with_the_player_for_either_output() {
+        let default = player_browser_arguments(false);
+        let chosen = player_browser_arguments(true);
+        assert_eq!(
+            chosen,
+            format!("{default} --enable-features=SpeakerSelection")
+        );
+        assert!(!default.contains("SpeakerSelection"));
+        assert!(!default.contains("--disable-component-update"));
+        for flag in ["--disable-gpu", "--disable-renderer-backgrounding"] {
+            assert!(default.split_ascii_whitespace().any(|arg| arg == flag));
+            assert!(!crate::config::browser_arguments().contains(flag));
+            #[cfg(windows)]
+            assert!(!crate::soundcloud_signin::browser_arguments().contains(flag));
+        }
+    }
 
     #[test]
     fn only_exact_get_assets_are_served() {
