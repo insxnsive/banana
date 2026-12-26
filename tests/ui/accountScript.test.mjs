@@ -9,6 +9,8 @@ import { installEnv } from './env.mjs';
 installEnv();
 const kit = await import('../../ui/js/views/settingsKit.js');
 const { esc } = await import('../../ui/js/ui/dom.js');
+const { Lib: pageLib, addonSong, songFromMeta, store: pageStore } = await import('../../ui/js/state.js');
+const { setLiked } = await import('../../ui/js/actions.js');
 const PARTS = { ...kit, esc };
 
 const source = readFileSync(new URL('../../crates/banana-desktop/assets/account/account.js', import.meta.url), 'utf8');
@@ -30,7 +32,17 @@ function page() {
   },
   ensureAppleLikeSongs() {}, ensureScLikeSongs() {}, save() {}
  };
- const actions = { setLiked(id, on) { if (on) store.likes.add(id); else store.likes.delete(id); }, drawHearts() {} };
+ /* Refuses what the page's setLiked refuses: Banana keeps no like for a song only an add-on can play, such as a Spotify
+    song. */
+ const actions = {
+  setLiked(id, on) {
+   const s = Lib.songs.get(id);
+   if (!s || addonSong(s) || store.likes.has(id) === on) return false;
+   if (on) store.likes.add(id); else store.likes.delete(id);
+   return true;
+  },
+  drawHearts() {}
+ };
  /* Just enough of a page for the card about a deletion. */
  const body = [];
  const node = tag => {
@@ -70,7 +82,7 @@ function page() {
   day(now) { context.Date = class extends Date { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } }; },
   everyMinute() { for (const f of intervals.slice(1)) if (/card\.hidden/.test(String(f))) f(); },
   likes: () => sent.filter(p => p.do === 'likes').flatMap(p => p.changes),
-  tick
+  tick, actions
  };
 }
 
@@ -120,6 +132,20 @@ test('an unlike on the site of a SoundCloud like made in Banana finds that song 
  await p.tick(); await p.tick();
  assert.equal(p.store.scLikes[link], undefined);
  assert.ok(p.store.likes.has('l.1'), 'the PC song with the same title keeps its like');
+});
+
+test('a Spotify song gets no like: the page refuses it, and so does the stand-in here', async () => {
+ const id = songFromMeta({ identity: { addon: { source: 'spotify', id: 'spotify:track:4uLU6hMCjMI75M1A2tKUQC' } }, title: 'Here', artist: 'Band', durationMs: 100000 });
+ assert.equal(setLiked(id, true), false);
+ assert.equal(pageStore.likes.has(id), false);
+ const p = page();
+ p.Lib.songs.set(id, pageLib.songs.get(id));
+ assert.equal(p.actions.setLiked(id, true), false);
+ // A website like with no Apple Music id and no such file on this PC has no place here: it is answered, and nothing is kept.
+ p.status({ likesIn: [{ songId: 'dddddddddd', liked: true, song: { title: 'Here', artist: 'Band', lengthMs: 100000, source: 'pc' } }] });
+ await p.tick(); await p.tick();
+ assert.equal(p.store.likes.size, 0);
+ assert.deepEqual(p.sent.filter(m => m.do === 'applied').flatMap(m => m.ids), ['dddddddddd']);
 });
 
 test('a waiting deletion is a card over every page: its day, why, and one press to keep the account', async () => {
