@@ -68,6 +68,8 @@ The check finds a damaged install, a half-finished update or a swapped helper. I
 
 Banana's **Update** button installs a release only with its signed update file. After the draft release has `Banana-Setup-<version>.exe` and its tag is pushed, run `gh workflow run sign-update.yml --ref v<version>` and approve it. The workflow takes the installer from the draft, writes `banana-update.json` (version, file name, size and SHA-256) from that file, signs it with the update key in the `release-sign` environment, and adds `banana-update.json` and `banana-update.json.sig` to the draft. The key never leaves that environment. `sign-update.mjs` stops when `BANANA_UPDATE_PUBLIC_KEY` isn't the key in `self_update.rs` at the tag, because a release signed with another key could never update. Download both from the draft and compare the size and SHA-256 with the tested installer before publishing. A release without them still installs by hand: the button then offers the release page.
 
+The button downloads the installer into a new folder in `%TEMP%\banana-update`. About 10 seconds after its page has loaded, Banana deletes the installers there that are for its own version or an older one. A newer one belongs to an update that didn't finish: it stays until the next press of **Update**, which deletes it and downloads the installer again.
+
 The update key is not the add-on key. Its public half is `UPDATE_PUBLIC_KEY` in `crates/banana-desktop/src/self_update.rs`, and changing it means a Banana that everyone installs by hand. The `update-test` feature swaps in a test key and a stand-in release folder for test copies; `package.ps1` refuses to build with it.
 
 ## Signing

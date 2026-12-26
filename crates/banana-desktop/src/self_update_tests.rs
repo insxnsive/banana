@@ -1,13 +1,13 @@
 use crate::addons::install::{Releases, Reply};
 use crate::self_update::{
-    Failed, MAX_SETUP_BYTES, PURPOSE, SETUP_ARGS, UPDATE_ASSET, UPDATE_SIGNATURE_ASSET,
+    Failed, MAX_SETUP_BYTES, PURPOSE, SETUP_ARGS, UPDATE_ASSET, UPDATE_SIGNATURE_ASSET, clear_used,
     open_update, prepare, setup_name,
 };
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     io::{self, Cursor},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 
@@ -350,4 +350,157 @@ fn a_public_build_checks_with_banana_s_own_update_key_only() {
         b"banana-update-v1\0{}",
         &[0u8; 64]
     ));
+}
+
+/// Writes `file` in the folder `folder` under `root`, as an update leaves its installer, and returns its path.
+fn left(root: &Path, folder: &str, file: &str) -> PathBuf {
+    let folder = root.join(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(file);
+    std::fs::write(&path, SETUP).unwrap();
+    path
+}
+
+#[test]
+fn the_installed_version_deletes_its_installer_and_older_ones() {
+    let root = root("used");
+    let used = left(&root, "a1", "Banana-Setup-0.2.5.exe");
+    let older = left(&root, "b2", "Banana-Setup-0.2.3.exe");
+    clear_used(&root, "Banana", "0.2.5");
+    assert!(!used.exists() && !older.exists());
+    assert!(!root.join("a1").exists() && !root.join("b2").exists());
+    // Nothing left to do, and no folder at all, are both fine.
+    clear_used(&root, "Banana", "0.2.5");
+    std::fs::remove_dir(&root).unwrap();
+    clear_used(&root, "Banana", "0.2.5");
+}
+
+#[test]
+fn an_installer_that_did_not_get_its_version_in_stays_and_update_downloads_again() {
+    let root = root("failed");
+    let failed = left(&root, "a1", "Banana-Setup-0.2.2.exe");
+    clear_used(&root, "Banana", "0.2.1");
+    assert!(failed.exists());
+    let feed = Feed::release("0.2.2", SETUP);
+    let ready = prepare(
+        &feed,
+        signed,
+        "0.2.2",
+        "0.2.1",
+        "Banana",
+        &root,
+        "b2",
+        |_| {},
+    )
+    .expect("ready");
+    assert!(!failed.exists());
+    assert_eq!(ready.path, root.join("b2").join("Banana-Setup-0.2.2.exe"));
+    ready.discard();
+}
+
+#[test]
+fn only_this_apps_installers_are_deleted() {
+    let root = root("others");
+    let used = left(&root, "a1", "Banana-Setup-0.2.4.exe");
+    let mut others = vec![
+        left(&root, "a1", "notes.txt"),
+        left(&root, "b2", "Banana-Setup-.exe"),
+        left(&root, "b2", "Banana-Setup-0.2.4.exe.txt"),
+        left(&root, "b2", "Banana-Setup-0.2.x.exe"),
+        left(&root, "b2", "Banana install test-Setup-0.2.4.exe"),
+        left(&root, "c3/deeper", "Banana-Setup-0.2.4.exe"),
+    ];
+    // Not in a folder of its own, and a folder with an installer's name.
+    std::fs::write(root.join("Banana-Setup-0.2.4.exe"), SETUP).unwrap();
+    others.push(root.join("Banana-Setup-0.2.4.exe"));
+    std::fs::create_dir_all(root.join("d4").join("Banana-Setup-0.2.4.exe")).unwrap();
+    others.push(root.join("d4").join("Banana-Setup-0.2.4.exe"));
+    clear_used(&root, "Banana", "0.2.5");
+    assert!(!used.exists());
+    let feed = Feed::release("0.2.6", SETUP);
+    prepare(
+        &feed,
+        signed,
+        "0.2.6",
+        "0.2.5",
+        "Banana",
+        &root,
+        "e5",
+        |_| {},
+    )
+    .expect("ready")
+    .discard();
+    for other in others {
+        assert!(other.exists(), "{}", other.display());
+    }
+}
+
+#[cfg(windows)]
+fn junction(at: &Path, to: &Path) {
+    let spawn_guard = banana_win32::spawn_guard();
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(at)
+        .arg(to)
+        .output()
+        .unwrap();
+    drop(spawn_guard);
+    assert!(made.status.success(), "mklink /J works without elevation");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_junction_is_not_followed() {
+    let outside = root("outside");
+    let kept = left(&outside, "a1", "Banana-Setup-0.2.4.exe");
+    // In place of an update's folder.
+    let real = root("junction");
+    std::fs::create_dir_all(&real).unwrap();
+    junction(&real.join("b2"), &outside.join("a1"));
+    clear_used(&real, "Banana", "0.2.5");
+    assert!(kept.exists());
+    assert!(real.join("b2").exists());
+    // In place of the folder for all updates.
+    let linked = root("linked");
+    junction(&linked, &outside);
+    clear_used(&linked, "Banana", "0.2.5");
+    assert!(kept.exists());
+    // The same installer in a real folder does go.
+    clear_used(&outside, "Banana", "0.2.5");
+    assert!(!kept.exists());
+    std::fs::remove_dir(&linked).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn an_installer_that_runs_or_is_open_stays_until_a_later_start() {
+    let root = root("running");
+    let open = left(&root, "a1", "Banana-Setup-0.2.4.exe");
+    let running = left(&root, "b2", "Banana-Setup-0.2.5.exe");
+    // A Windows program that runs until it is stopped stands in for the installer.
+    let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+    std::fs::copy(windows.join("System32").join("ping.exe"), &running).unwrap();
+    let spawn_guard = banana_win32::spawn_guard();
+    let mut setup = std::process::Command::new(&running)
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    drop(spawn_guard);
+    let reader = std::fs::File::open(&open).unwrap();
+    clear_used(&root, "Banana", "0.2.5");
+    let stayed = (open.exists(), running.exists());
+    setup.kill().unwrap();
+    setup.wait().unwrap();
+    drop(reader);
+    assert_eq!(stayed, (true, true));
+    // Windows can hold on to an ended program for a moment.
+    for _ in 0..50 {
+        clear_used(&root, "Banana", "0.2.5");
+        if !running.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(!open.exists() && !running.exists());
 }

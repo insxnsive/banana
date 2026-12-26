@@ -7,6 +7,9 @@
 //!
 //! The installer goes into a new folder of its own, is opened again with only reading shared, and is checked on that
 //! open handle. The handle stays open while Windows starts that same file, so nothing can swap it in between.
+//!
+//! The installer can't delete itself, so the Banana it installed does that ([`clear_used_later`]). One that didn't get
+//! its version installed stays until the next press of Update, which always downloads again.
 
 use crate::addons::install::Releases;
 use banana_addon::{SignatureCheck, is_download_url, is_later_version, is_signed_by};
@@ -50,6 +53,9 @@ const MAX_REDIRECTS: usize = 3;
 /// The longest the whole download may take.
 const LONGEST: Duration = Duration::from_secs(20 * 60);
 const CHUNK_BYTES: usize = 64 * 1024;
+/// How long after the page has loaded a used installer is deleted. The installer starts Banana as its last step, so it
+/// has ended by then.
+const SETTLE: Duration = Duration::from_secs(10);
 /// What the installer gets: no windows, no questions, and Banana started again when it ends, in whichever version is
 /// then installed. `/BananaRestart=1` is read by `tools/windows/banana.iss`.
 pub const SETUP_ARGS: [&str; 4] = [
@@ -283,6 +289,102 @@ fn hold(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+/// Opens exactly `path`, not what a link or junction there points at, and lets others do only what `share` allows.
+fn pin(path: &Path, write: bool, share: u32) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(!write).write(write);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // The first one opens folders too.
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options
+            .share_mode(share)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(not(windows))]
+    let _ = share;
+    options.open(path)
+}
+
+/// A real folder, held so that nobody can rename it or put a junction in its place meanwhile.
+fn pin_folder(path: &Path) -> Option<File> {
+    const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+    let held = pin(path, false, FILE_SHARE_READ_WRITE).ok()?;
+    held.metadata().ok()?.is_dir().then_some(held)
+}
+
+/// The version in the name of one of `app`'s installers, else nothing.
+fn setup_version<'a>(app: &str, name: &'a str) -> Option<&'a str> {
+    let version = name
+        .strip_prefix(app)?
+        .strip_prefix("-Setup-")?
+        .strip_suffix(".exe")?;
+    let plain = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    version.split('.').all(plain).then_some(version)
+}
+
+/// Deletes `app`'s installers in the folders right under `root` whose version `done` accepts, then the folder of each if
+/// nothing else is in it. Everything else there stays, and so does an installer that runs or that anyone has open.
+fn clear(root: &Path, app: &str, done: impl Fn(&str) -> bool) {
+    let Some(_root) = pin_folder(root) else {
+        return;
+    };
+    for folder in fs::read_dir(root).into_iter().flatten().flatten() {
+        let folder = folder.path();
+        let Some(held) = pin_folder(&folder) else {
+            continue;
+        };
+        let mut cleared = false;
+        for file in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let name = file.file_name();
+            if name
+                .to_str()
+                .and_then(|name| setup_version(app, name))
+                .is_some_and(&done)
+            {
+                cleared |= remove_unused(&file.path()).is_ok();
+            }
+        }
+        drop(held);
+        if cleared {
+            // Fails when something else is in there.
+            let _ = fs::remove_dir(&folder);
+        }
+    }
+}
+
+/// Deletes a file nobody uses. Windows refuses to open a running program for writing, and this open also fails while
+/// anyone else reads or writes the file.
+fn remove_unused(path: &Path) -> io::Result<()> {
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    let held = pin(path, true, FILE_SHARE_DELETE)?;
+    if !held.metadata()?.is_file() {
+        return Err(io::Error::other("not a file"));
+    }
+    fs::remove_file(path)
+}
+
+/// Deletes the installers of `app` under `root` that did their work: those of `current`, the version that runs now, and
+/// of older ones. A newer one stays: its update failed, was stopped or still runs.
+pub fn clear_used(root: &Path, app: &str, current: &str) {
+    clear(root, app, |version| {
+        version == current || is_later_version(current, version)
+    });
+}
+
+/// [`clear_used`] for this Banana, on a thread of its own a little after the page has loaded. What can't be deleted now
+/// is tried again at the next start.
+pub fn clear_used_later() {
+    let _ = std::thread::Builder::new()
+        .name("banana-update-cleanup".into())
+        .spawn(|| {
+            std::thread::sleep(SETTLE);
+            clear_used(&folder_root(), SETUP_APP, env!("CARGO_PKG_VERSION"));
+        });
+}
+
 fn digest(file: &mut File) -> io::Result<(u64, String)> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; CHUNK_BYTES];
@@ -330,12 +432,8 @@ pub fn prepare(
     )?;
     let update = open_update(signed, &bytes, &signature, tag, current, app)?;
     fs::create_dir_all(root).map_err(|_| Failed::Disk)?;
-    // What an earlier update left: its installer has ended, since this Banana runs.
-    if let Ok(entries) = fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let _ = fs::remove_dir_all(entry.path());
-        }
-    }
+    // What an earlier update left, in any version: it is never used again.
+    clear(root, app, |_| true);
     let folder = root.join(name);
     // A new folder each time: an old one with that name is not reused.
     fs::create_dir(&folder).map_err(|_| Failed::Disk)?;

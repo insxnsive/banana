@@ -1168,6 +1168,7 @@ mod desktop {
         })?;
         // Told once the page has loaded: what is sent before its first message is dropped.
         let mut settings_reset = prefs_warning.is_some();
+        let mut first_load = true;
         // The switch for opening Banana when Windows starts. Without the program's own path the setting stays locked.
         if let Some(entry) = WindowsStartup::for_current_exe() {
             let _ = core.send(CoreMsg::Startup(StartupControl(Box::new(entry))));
@@ -1553,6 +1554,9 @@ mod desktop {
                         drop(start_watch.take());
                         if std::mem::take(&mut settings_reset) {
                             let _ = view.core.send(CoreMsg::SettingsReset);
+                        }
+                        if std::mem::take(&mut first_load) {
+                            banana_desktop::self_update::clear_used_later();
                         }
                         if let Some(load_ms) = probe.page_loaded(generation, elapsed_ms(clock)) {
                             note(
