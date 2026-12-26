@@ -1,5 +1,6 @@
 use crate::art::*;
 use crate::config::serve_ui_asset;
+use crate::tests::PATIENCE;
 use banana_library::small_cover_path;
 use std::{
     fs,
@@ -374,7 +375,7 @@ fn the_reader_thread_answers_off_the_calling_thread() {
         let _ = post.send((thread::current().id(), served));
     });
 
-    let wait = Duration::from_secs(5);
+    let wait = PATIENCE;
     let (first_thread, first) = rx.recv_timeout(wait).unwrap();
     let (second_thread, second) = rx.recv_timeout(wait).unwrap();
     let (third_thread, third) = rx.recv_timeout(wait).unwrap();

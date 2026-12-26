@@ -1,5 +1,9 @@
 use crate::config::*;
 
+/// How long a test waits for something that must arrive. It only keeps a broken test from hanging forever, so it is
+/// far longer than a slow computer needs. A test that proves speed has its own limit.
+pub(crate) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The status the account's and Listen together's scripts get when the core starts, in a build with those features. A
 /// test that counts the core's events leaves it out, so it sees the same events in every build.
 pub(crate) fn feature_status(event: &crate::core_thread::CoreEvent) -> bool {
@@ -812,9 +816,9 @@ fn diag_log_stamps_lines_in_utc_and_starts_over_past_its_limit() {
 fn bridge_core_activates_ticks_while_idle_and_quits_explicitly() {
     use crate::core_thread::{CoreEvent, CoreHandle, CoreMsg};
     use banana_ipc::{IpcError, MAX_FRAME_BYTES, Outbound, Sender, UI_ORIGIN, encode_shell_quit};
-    use std::{sync::mpsc, time::Duration};
+    use std::sync::mpsc;
 
-    let timeout = Duration::from_secs(3);
+    let timeout = PATIENCE;
     let (events_tx, events_rx) = mpsc::channel();
     let (ticks_tx, ticks_rx) = mpsc::channel();
     let (core, worker) = CoreHandle::spawn(
@@ -871,9 +875,9 @@ fn bridge_core_drops_error_replies_to_shell_frames() {
     use crate::core_thread::{CoreEvent, CoreHandle};
     use banana_host::HostMode;
     use banana_ipc::TrayActionWire;
-    use std::{sync::mpsc, time::Duration};
+    use std::sync::mpsc;
 
-    let timeout = Duration::from_secs(3);
+    let timeout = PATIENCE;
     let (events_tx, events_rx) = mpsc::channel();
     let (core, worker) = CoreHandle::spawn(
         HostMode::Live,
@@ -896,7 +900,7 @@ fn bridge_core_drops_error_replies_to_shell_frames() {
 fn bridge_core_quits_on_tray_quit_in_demo_mode() {
     use crate::core_thread::{CoreEvent, CoreHandle};
     use banana_host::HostMode;
-    use std::{sync::mpsc, time::Duration};
+    use std::sync::mpsc;
 
     let (events_tx, events_rx) = mpsc::channel();
     let (core, worker) = CoreHandle::spawn(
@@ -907,7 +911,7 @@ fn bridge_core_quits_on_tray_quit_in_demo_mode() {
     .unwrap();
     core.tray_action(banana_ipc::TrayActionWire::Quit).unwrap();
     assert!(matches!(
-        events_rx.recv_timeout(Duration::from_secs(3)),
+        events_rx.recv_timeout(PATIENCE),
         Ok(CoreEvent::Quit)
     ));
     worker.join().unwrap();
@@ -918,19 +922,32 @@ fn t_app_data_directory_is_local_app_data_banana_with_a_test_only_override() {
     use std::ffi::OsStr;
     use std::path::Path;
 
-    let local = Path::new("C:\\Users\\x\\AppData\\Local");
+    const WINDOWS: [&str; 2] = ["C:\\Users\\x\\AppData\\Local", "C:\\scratch\\banana-test"];
+    const MACOS: [&str; 2] = [
+        "/Users/x/Library/Application Support",
+        "/scratch/banana-test",
+    ];
+    // A full path on one system is a relative one on the other.
+    let ([local, custom], [_, foreign]) = if cfg!(windows) {
+        (WINDOWS, MACOS)
+    } else {
+        (MACOS, WINDOWS)
+    };
+    let local = Path::new(local);
     let default = local.join("Banana");
     assert_eq!(app_data_directory(local, None, false), default);
     assert_eq!(app_data_directory(local, None, true), default);
-    let custom = OsStr::new("C:\\scratch\\banana-test");
+    let custom = OsStr::new(custom);
     // Only a test build honours the override.
     assert_eq!(app_data_directory(local, Some(custom), false), default);
     assert_eq!(
         app_data_directory(local, Some(custom), true),
-        Path::new("C:\\scratch\\banana-test")
+        Path::new(custom)
     );
     // A relative override is never trusted.
-    for relative in ["data", ".\\data", "..\\data", ""] {
+    for relative in [
+        "data", ".\\data", "..\\data", "./data", "../data", "", foreign,
+    ] {
         assert_eq!(
             app_data_directory(local, Some(OsStr::new(relative)), true),
             default,
@@ -950,7 +967,7 @@ mod settings_wiring {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
-    const TIMEOUT: Duration = Duration::from_secs(3);
+    const TIMEOUT: Duration = super::PATIENCE;
 
     type Bytes = Arc<Mutex<Option<Vec<u8>>>>;
 

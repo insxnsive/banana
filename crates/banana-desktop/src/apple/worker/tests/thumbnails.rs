@@ -96,13 +96,20 @@ fn a_thumbnail_that_fails_or_is_too_big_gives_no_cover_and_frees_its_thread() {
         let mut rig = new_rig(&[]).showing();
         rig.fetcher.broken.store(broken, Ordering::SeqCst);
         rig.fetcher.size.store(size, Ordering::SeqCst);
+        // The next try of a broken one is far away, also on a slow computer.
+        rig.worker.art_registry.retry_base = Duration::from_secs(3600);
         answer_search(&rig, &["101", "102"], Art::Own);
         rig.send(search(7));
         let out = rig.until(|seen| !events(seen).is_empty());
         assert!(matches!(events(&out)[0], AppleEvent::SearchResults { .. }));
-        // A broken one is asked for again only after a second; a big one is tried at the two smaller sides at once.
-        let late = rig.drain(Duration::from_millis(600));
+        // A broken one is asked for again only later; a big one is tried at the two smaller sides at once.
         let tries = if broken { 2 } else { 6 };
+        let mut late = rig.until_rig(|rig| {
+            rig.fetcher.count.load(Ordering::SeqCst) >= tries
+                && rig.worker.art_running.is_empty()
+                && rig.worker.art_queue.is_empty()
+        });
+        late.extend(rig.drain(Duration::from_millis(600)));
         assert_eq!(rig.fetcher.count.load(Ordering::SeqCst), tries);
         assert!(covers(&late).is_empty(), "{late:?}");
         assert!(rig.worker.art_running.is_empty());

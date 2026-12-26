@@ -54,7 +54,7 @@ const loadBig = () => {
  renderView({ keepFocus: true });
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const waitQueued = async (ops, count, ms = 5000) => {
+const waitQueued = async (ops, count, ms = 60000) => {
  const start = Date.now();
  while (env.calls.filter(([op]) => ops.includes(op)).length < count) {
   if (Date.now() - start > ms) throw new Error('timed out waiting for paced queue batches');

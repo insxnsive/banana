@@ -254,10 +254,17 @@ fn an_image_two_items_of_a_page_share_is_fetched_once_and_each_gets_its_picture(
     );
     let paths: HashSet<_> = pictures(&out).into_iter().map(|(.., path)| path).collect();
     assert_eq!(paths.len(), 1);
-    // A second visit to the same page finds the image held and reports every picture at once, with no download.
+    // A second visit to the same page finds the image held and reports every picture at once, with no download. Late news
+    // about the image can name the first visit again, so only the second one's pictures count.
     rig.send(artist_request(10, "5765"));
-    let out = rig.until(|seen| pictures(seen).len() == 4);
-    assert!(pictures(&out).iter().all(|(request, ..)| *request == 10));
+    rig.until(|seen| {
+        let pictures = pictures(seen);
+        pictures
+            .iter()
+            .filter(|(request, ..)| *request == 10)
+            .count()
+            == 4
+    });
     assert_eq!(rig.fetcher.count.load(Ordering::SeqCst), 1);
 }
 

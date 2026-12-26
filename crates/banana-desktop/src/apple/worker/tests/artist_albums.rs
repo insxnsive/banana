@@ -238,7 +238,7 @@ fn artist_play_backs_off_for_429_and_never_follows_a_cancelled_read() {
     assert_eq!(rig.browse_sent().len(), 1);
     assert!(rig.release_one_browse());
     let mut out = Vec::new();
-    let until = Instant::now() + Duration::from_secs(3);
+    let until = Instant::now() + PATIENCE;
     while rig.worker.artist_play_read.is_some() {
         assert!(Instant::now() < until);
         rig.worker.poll(&mut out);
@@ -297,7 +297,7 @@ fn artist_play_checks_missing_album_credits_and_keeps_confirmed_tracks_on_lookup
         rig.worker.artist_play = Some(job);
         rig.link.0.lock().unwrap().refs_status = status;
         if status == Some(429) {
-            let until = Instant::now() + Duration::from_secs(3);
+            let until = Instant::now() + PATIENCE;
             while rig.worker.artist_play.as_ref().unwrap().retries == 0 {
                 assert!(Instant::now() < until);
                 rig.worker.poll(&mut out);

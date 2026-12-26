@@ -51,7 +51,9 @@ fn duplicate_pending_reads_coalesce_and_the_wait_queue_is_bounded() {
         query: None,
     };
 
-    // Nine distinct reads while every reply is held: two run, six wait, the ninth is refused Busy.
+    // Nine distinct reads while every reply is held: two run, six wait, the ninth is refused Busy. Earlier reads end first,
+    // so both slots are free.
+    rig.until_rig(|rig| rig.worker.catalog.in_flight() == 0);
     rig.hold_browse();
     let sent_before = rig.browse_sent().len();
     let queued: Vec<(u32, AppleBrowseRequest)> =
@@ -59,6 +61,7 @@ fn duplicate_pending_reads_coalesce_and_the_wait_queue_is_bounded() {
     for (id, request) in queued.clone() {
         rig.send(browse_msg(id, request));
     }
+    rig.until_rig(|rig| rig.browse_sent().len() >= sent_before + 2);
     rig.drain(Duration::from_millis(50));
     assert_eq!(
         rig.browse_sent().len(),
@@ -289,7 +292,8 @@ fn cooldowns_and_bounded_retries_map_to_closed_codes() {
     assert_eq!(rig.browse_sent().len(), 15);
 
     // Load-more cooldown: refused Busy without consuming the cursor; the same handle works after the window.
-    rig.worker.browse.policy.load_more_cooldown = Duration::from_millis(80);
+    let cooldown = Duration::from_secs(60);
+    rig.worker.browse.policy.load_more_cooldown = cooldown;
     let out = rig.browse(
         77,
         AppleBrowseRequest {
@@ -302,7 +306,10 @@ fn cooldowns_and_bounded_retries_map_to_closed_codes() {
         AppleBrowseFailure::Busy
     );
     assert_eq!(rig.browse_sent().len(), 15);
-    std::thread::sleep(Duration::from_millis(95));
+    // A short window from here on: a longer one than the policy asks for would refuse this too.
+    let (short, after) = (Duration::from_millis(80), Duration::from_millis(95));
+    rig.worker.browse.policy.load_more_cooldown = short;
+    rig.worker.clock -= after;
     rig.send(browse_msg(
         78,
         AppleBrowseRequest {
@@ -317,8 +324,8 @@ fn cooldowns_and_bounded_retries_map_to_closed_codes() {
     );
 
     // Refresh cooldown: a second refresh inside the window is Busy, and nothing is sent or retired.
-    rig.worker.browse.policy.refresh_cooldown = Duration::from_millis(80);
-    std::thread::sleep(Duration::from_millis(95));
+    rig.worker.browse.policy.refresh_cooldown = short;
+    rig.worker.clock -= after;
     rig.send(browse_msg(
         79,
         AppleBrowseRequest {
@@ -328,6 +335,7 @@ fn cooldowns_and_bounded_retries_map_to_closed_codes() {
     ));
     let out = rig.until(|seen| pages(seen).iter().any(|page| page.0 == 79));
     let scope = page_for(&out, 79).expect("refresh").2;
+    rig.worker.browse.policy.refresh_cooldown = cooldown;
     let sent_before = rig.browse_sent().len();
     let out = rig.browse(
         80,

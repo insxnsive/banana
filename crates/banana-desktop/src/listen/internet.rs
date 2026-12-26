@@ -254,6 +254,7 @@ pub fn introducer(place: &Place) -> Introducer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::PATIENCE;
 
     #[test]
     fn the_server_is_the_site_over_https_or_a_test_server_on_this_pc() {
@@ -315,7 +316,7 @@ mod tests {
             String::from_utf8(got).unwrap()
         });
         let via = ureq::Proxy::new(&format!("http://user:pw@127.0.0.1:{port}")).unwrap();
-        let soon = Instant::now() + Duration::from_secs(5);
+        let soon = Instant::now() + PATIENCE;
         let mut sock = tunnel(&via, "banana.invalid", 443, soon).unwrap();
         let mut first = [0u8; 3];
         sock.read_exact(&mut first).unwrap();
@@ -342,15 +343,7 @@ mod tests {
             let _ = stream.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
         });
         let via = ureq::Proxy::new(&format!("http://127.0.0.1:{port}")).unwrap();
-        assert!(
-            tunnel(
-                &via,
-                "banana.invalid",
-                443,
-                Instant::now() + Duration::from_secs(5)
-            )
-            .is_err()
-        );
+        assert!(tunnel(&via, "banana.invalid", 443, Instant::now() + PATIENCE).is_err());
         server.join().unwrap();
     }
 

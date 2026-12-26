@@ -1,3 +1,4 @@
+use crate::tests::PATIENCE;
 use crate::{
     art::{ArtKey, ArtKind, ArtSource, serve_art},
     config::test_pick_folder,
@@ -27,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = PATIENCE;
 
 struct Scratch(PathBuf);
 
@@ -1409,6 +1410,25 @@ fn startup_seeds_the_apple_worker_with_the_saved_volume_and_mute() {
     worker.join().unwrap();
 }
 
+/// Every page message up to the first one that is `wanted`, for at most [`WAIT`], and those of a short while after it.
+fn delivered_after(
+    events: &mpsc::Receiver<CoreEvent>,
+    wanted: impl Fn(&Outbound) -> bool,
+) -> Vec<Outbound> {
+    let deadline = Instant::now() + WAIT;
+    let mut messages = Vec::new();
+    while !messages.iter().any(&wanted) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match events.recv_timeout(left) {
+            Ok(CoreEvent::Deliver(batch)) => messages.extend(batch),
+            Ok(_) => {}
+            Err(_) => panic!("timed out; saw {messages:?}"),
+        }
+    }
+    messages.extend(delivered(events, Duration::from_millis(200)));
+    messages
+}
+
 /// Every page message delivered within `window`.
 fn delivered(events: &mpsc::Receiver<CoreEvent>, window: Duration) -> Vec<Outbound> {
     let deadline = Instant::now() + window;
@@ -1495,25 +1515,20 @@ fn without_the_apple_helper_and_without_folders_the_app_stays_in_demo_and_shows_
  {
     let scratch = Scratch::new("apple-demo");
     let (core, worker, events, requests) = start_core_with_apple(&scratch, false);
-    let messages = delivered(&events, Duration::from_millis(500));
     // The card shows its status in Demo too, so someone with no music folders still sees it; the route stays off.
-    assert!(
-        messages.iter().any(|m| matches!(
+    delivered_after(&events, |m| {
+        matches!(
             m,
             Outbound::AppleStatus {
                 state: banana_ipc::AppleState::Connected,
                 click: None,
                 ..
             }
-        )),
-        "{messages:?}"
-    );
+        )
+    });
     core.send(ui_frame("appleRetry", json!({}))).unwrap();
-    let reply = delivered(&events, Duration::from_millis(300));
-    assert!(
-        reply.iter().any(|m| matches!(m, Outbound::Error { .. })),
-        "refused while the route is off: {reply:?}"
-    );
+    // Refused while the route is off.
+    delivered_after(&events, |m| matches!(m, Outbound::Error { .. }));
     assert!(requests.try_recv().is_err());
     core.shutdown().unwrap();
     worker.join().unwrap();

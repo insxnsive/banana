@@ -821,7 +821,7 @@ mod tests {
         let started = Instant::now();
         while !ready() {
             assert!(
-                started.elapsed() < Duration::from_secs(5),
+                started.elapsed() < crate::tests::PATIENCE,
                 "timed out: {what}"
             );
             thread::sleep(Duration::from_millis(2));

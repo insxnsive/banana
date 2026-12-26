@@ -316,6 +316,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "paths like these exist only on Windows")]
     fn plain_path_only_rewrites_drive_and_unc_prefixes_within_the_utf16_limit() {
         for (given, expected) in [
             (
@@ -366,6 +367,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "paths like these exist only on Windows")]
     fn bundled_helper_near_the_path_limit_compares_canonical_paths() {
         let scratch = Scratch::new("limit-bundle", 240);
         let filler_len = 248 - utf16_len(scratch.path()) - 1;
@@ -397,6 +399,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "paths like these exist only on Windows")]
     fn trailing_dot_plain_spelling_keeps_the_canonical_target() {
         let scratch = Scratch::new("dot", 240);
         let plain = scratch.path().join("music");
@@ -453,6 +456,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "paths like these exist only on Windows")]
     fn plain_path_limit_is_259_utf16_units_on_disk() {
         let scratch = Scratch::new("limit-fs", 240);
         for (total, converts) in [(259usize, true), (260usize, false)] {

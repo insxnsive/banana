@@ -483,7 +483,7 @@ fn hello_offers_the_window_only_to_soundcloud_releases_that_read_it() {
     // Another add-on at the same version never hears of it.
     let harness = started("window-hello-other", "other-web", window_flow, &sessions);
     let hellos = || harness.spy.hellos.lock().unwrap().len();
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + PATIENCE;
     while hellos() == 0 && Instant::now() < give_up {
         thread::sleep(Duration::from_millis(10));
     }

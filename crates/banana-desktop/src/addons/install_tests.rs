@@ -150,12 +150,14 @@ fn set(github: &FakeGitHub, url: &str, answer: Answer) {
     github.answers.lock().unwrap().insert(url.into(), answer);
 }
 
+/// How long a download may send nothing: enough for a slow computer, and still short for the tests of one that stalls.
+const IDLE: Duration = Duration::from_secs(2);
+
 /// A supervisor that installs from `github`, with a fake process for the official SoundCloud add-on.
 fn harness(tag: &str, github: &FakeGitHub) -> Harness {
     let mut harness = Harness::with_fakes(tag, &[], &[(ID, hello_search)]);
-    harness.addons.installer = Some(
-        Installer::new(Arc::new(github.clone()), signed).idle_timeout(Duration::from_millis(200)),
-    );
+    harness.addons.installer =
+        Some(Installer::new(Arc::new(github.clone()), signed).idle_timeout(IDLE));
     harness.addons.start(harness.now);
     harness
 }
@@ -449,9 +451,8 @@ fn an_old_install_from_before_the_floor_keeps_working_and_updates_to_an_allowed_
     let out = harness.until(has_state(ID, AddonState::On));
     assert_eq!(state_of(&out, ID), Some((AddonState::On, None)));
     assert_eq!(harness.spy.live.load(Ordering::SeqCst), 1);
-    harness.addons.installer = Some(
-        Installer::new(Arc::new(github.clone()), signed).idle_timeout(Duration::from_millis(200)),
-    );
+    harness.addons.installer =
+        Some(Installer::new(Arc::new(github.clone()), signed).idle_timeout(IDLE));
 
     // 0.1.1 is newer than what is installed but below the floor: it is not offered as an update.
     Release::new("0.1.1", b"still old program").publish(&github);
@@ -1249,7 +1250,7 @@ impl Harness {
     /// Feeds the events of the check that is running until it is finished.
     fn finish_check(&mut self) -> Vec<Outbound> {
         let mut out = Vec::new();
-        let give_up = Instant::now() + Duration::from_secs(5);
+        let give_up = Instant::now() + PATIENCE;
         while self.addons.checking {
             let left = give_up.saturating_duration_since(Instant::now());
             assert!(!left.is_zero(), "the check never ended; got {out:?}");
@@ -1339,9 +1340,8 @@ fn a_check_does_not_offer_the_installed_version_when_local_files_differ_but_rein
         &[(ID, "soundcloud", hello_search)],
         &[],
     );
-    again.addons.installer = Some(
-        Installer::new(Arc::new(github.clone()), signed).idle_timeout(Duration::from_millis(200)),
-    );
+    again.addons.installer =
+        Some(Installer::new(Arc::new(github.clone()), signed).idle_timeout(IDLE));
     std::fs::write(again.folder(ID).join("bin").join(EXE), b"edited by hand").unwrap();
     std::fs::write(
         again.folder(ID).join("addon.json"),
@@ -1604,9 +1604,8 @@ fn start_checks_the_installed_official_add_ons_once() {
     let github = FakeGitHub::default();
     Release::new("0.3.0", b"second program").publish(&github);
     let mut harness = Harness::with_fakes("check-start", &[(ID, "soundcloud", hello_search)], &[]);
-    harness.addons.installer = Some(
-        Installer::new(Arc::new(github.clone()), signed).idle_timeout(Duration::from_millis(200)),
-    );
+    harness.addons.installer =
+        Some(Installer::new(Arc::new(github.clone()), signed).idle_timeout(IDLE));
     let out = harness.addons.start(harness.now);
     // The first list goes out at once, without waiting for GitHub.
     assert!(!view_of(&out, ID).update);
@@ -1648,7 +1647,7 @@ fn an_update_waits_for_a_stubborn_add_on_without_holding_up_anything() {
     Release::new("0.3.0", b"second program").publish(&github);
     harness.install(ID);
     let mut longest = Duration::ZERO;
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + PATIENCE;
     let mut out = Vec::new();
     while !has_state(ID, AddonState::On)(&out) {
         assert!(Instant::now() < give_up, "timed out; got {out:?}");
@@ -1717,7 +1716,7 @@ fn a_program_changed_while_the_old_one_still_ends_is_not_turned_on() {
     Release::new("0.3.0", b"second program").publish(&github);
     harness.install(ID);
     while harness.addons.stopping.is_empty() {
-        let event = harness.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        let event = harness.events.recv_timeout(PATIENCE).unwrap();
         harness.addons.event(event, harness.now);
     }
     let After::Install(Prepared::Staged { folder, .. }) = &harness.addons.stopping[ID].after else {

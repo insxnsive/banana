@@ -11,6 +11,12 @@ use crate::KillOnCloseJob;
 #[derive(Debug)]
 pub struct SpawnGuard;
 
+/// Empty on purpose: shared code ends the guard early with `drop`, as Windows needs, and clippy refuses that for a type
+/// without `Drop`.
+impl Drop for SpawnGuard {
+    fn drop(&mut self) {}
+}
+
 /// Nothing is serialised off Windows: there are no inheritable pipe ends to protect.
 pub fn spawn_guard() -> SpawnGuard {
     SpawnGuard

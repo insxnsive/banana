@@ -2,6 +2,7 @@
 //! in the live check at the end, which is ignored unless asked for and needs no account.
 
 use super::*;
+use crate::tests::PATIENCE;
 use banana_apple::art::ArtError;
 use banana_ipc::LookSong;
 use serde_json::{Value, json};
@@ -308,7 +309,7 @@ fn a_video_leaves_the_banner_out_and_comes_as_its_still_or_else_the_banner() {
             assert!(still.as_ref().is_some_and(|p| p.starts_with("/art/")));
             break;
         }
-        assert!(waited.elapsed() < Duration::from_secs(5), "the still comes");
+        assert!(waited.elapsed() < PATIENCE, "the still comes");
         std::thread::sleep(Duration::from_millis(10));
     }
     // A look nobody answered has no video.

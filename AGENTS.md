@@ -6,7 +6,7 @@ Read this file first. Use the map to go straight to the file you need instead of
 
 ## Commands
 
-Run these before you ask for a merge. CI runs the same set on `windows-latest`.
+Run these before you ask for a merge. CI runs the same set on `windows-latest` and `macos-15`.
 
 ```
 npm test                                   # UI, Apple helper and token server tests (Node 22.23.4, no packages to install)
@@ -19,7 +19,7 @@ git diff --check
 - Focused Rust tests: `cargo test --locked -p <crate>`, or a module, for example `cargo test --locked -p banana-desktop --lib apple::worker::tests`.
 - Run the app: `cargo run -p banana-desktop` (Windows only). `--bin banana-musickit-token` stores an Apple developer token from stdin.
 - Helper tests on their own: `cd apps/apple-player && npm test`. The root `npm test` already includes them.
-- One helper test, the Electron build check, is skipped when the castLabs Electron build is not downloaded. It shows as 1 skipped in both runs. That is expected.
+- One helper test, the Electron build check, is skipped when the castLabs Electron build is not downloaded. It shows as 1 skipped in both runs. On macOS it is 2, because a test about starting an `.exe` is skipped there too. That is expected.
 - Toolchain: Rust 1.97.1 from `rust-toolchain.toml`, edition 2024.
 
 ## Map

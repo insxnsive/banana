@@ -190,6 +190,7 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::PATIENCE;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -224,7 +225,7 @@ mod tests {
     }
 
     fn next(rx: &mpsc::Receiver<Outcome>) -> Outcome {
-        rx.recv_timeout(Duration::from_secs(10)).expect("an answer")
+        rx.recv_timeout(PATIENCE).expect("an answer")
     }
 
     #[test]
@@ -278,17 +279,14 @@ mod tests {
         let lyrics = OnlineLyrics::spawn_with(
             move |song, _| {
                 let _ = started.send(song.title.clone());
-                let _ = released.recv_timeout(Duration::from_secs(10));
+                let _ = released.recv_timeout(PATIENCE);
                 Answer::Instrumental
             },
             move |_, outcome| tx.send(outcome).is_ok(),
         )
         .expect("a thread");
         lyrics.find(entry(), song("one"));
-        assert_eq!(
-            starts.recv_timeout(Duration::from_secs(10)).as_deref(),
-            Ok("one")
-        );
+        assert_eq!(starts.recv_timeout(PATIENCE).as_deref(), Ok("one"));
         lyrics.find(entry(), song("two"));
         lyrics.allow(false);
         release.send(()).expect("the worker");
@@ -312,17 +310,13 @@ mod tests {
         let lyrics = OnlineLyrics::spawn_with(
             move |song, lookup| {
                 let _ = started.send((song.title.clone(), lookup, Instant::now()));
-                replies
-                    .recv_timeout(Duration::from_secs(10))
-                    .unwrap_or(Answer::Failed)
+                replies.recv_timeout(PATIENCE).unwrap_or(Answer::Failed)
             },
             move |_, outcome| tx.send(outcome).is_ok(),
         )
         .expect("a thread");
         (lyrics, starts, reply, answers)
     }
-
-    const PATIENCE: Duration = Duration::from_secs(10);
 
     #[test]
     fn an_unknown_song_is_searched_for_once_after_the_usual_space() {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::PATIENCE;
 use banana_addon::{AccountState, AccountView, AddonView, MANIFEST_FILE};
 use banana_core::ids::EntryId;
 use banana_core::ids::TrackIdentity;
@@ -372,11 +373,10 @@ impl Harness {
         );
     }
 
-    /// Feeds events until `done` holds for what came out, or fails after 30 seconds: a busy runner can take more than five
-    /// to start a test add-on, and a test that passes never waits that long.
+    /// Feeds events until `done` holds for what came out, or fails after `PATIENCE`.
     fn until(&mut self, mut done: impl FnMut(&[Outbound]) -> bool) -> Vec<Outbound> {
         let mut out = Vec::new();
-        let give_up = Instant::now() + Duration::from_secs(30);
+        let give_up = Instant::now() + PATIENCE;
         while !done(&out) {
             let left = give_up.saturating_duration_since(Instant::now());
             assert!(!left.is_zero(), "timed out; got {out:?}");
@@ -395,7 +395,7 @@ impl Harness {
     fn settled(&mut self) -> Vec<Outbound> {
         let mut out = Vec::new();
         while !self.addons.stopping.is_empty() {
-            let event = self.events.recv_timeout(Duration::from_secs(5)).unwrap();
+            let event = self.events.recv_timeout(PATIENCE).unwrap();
             out.extend(self.addons.event(event, self.now));
         }
         out
@@ -1274,7 +1274,7 @@ fn two_add_ons_for_one_source_take_turns_and_turning_off_stops_the_process() {
             .get("first")
             .is_none()
     );
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + PATIENCE;
     while harness.spy.live.load(Ordering::SeqCst) != 1 {
         assert!(
             Instant::now() < give_up,
@@ -1359,7 +1359,7 @@ fn the_sandbox_launcher_gives_the_add_on_its_container_and_a_clean_environment()
     drop(launched.stdin);
     let mut out = String::new();
     launched.stdout.read_to_string(&mut out).unwrap();
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + PATIENCE;
     while !launched.process.exited() {
         assert!(Instant::now() < give_up, "the stand-in did not exit");
         thread::sleep(Duration::from_millis(10));
@@ -1469,6 +1469,7 @@ fn a_sandbox_that_is_in_use_stays_on_the_saved_list_until_it_can_be_removed() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "an open file blocks a move only on Windows")]
 fn an_uninstall_that_cannot_move_the_folder_says_so_and_can_be_tried_again() {
     let mut harness = Harness::new("uninstall-in-use", &[("a", "soundcloud", hello_only)]);
     harness.addons.start(harness.now);
@@ -1485,6 +1486,7 @@ fn an_uninstall_that_cannot_move_the_folder_says_so_and_can_be_tried_again() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "an open file blocks a move only on Windows")]
 fn an_uninstall_that_cannot_move_the_folder_keeps_the_add_on_from_banana() {
     let mut harness = Harness::new(
         "uninstall-in-use-release",
@@ -2271,7 +2273,7 @@ fn a_late_answer_to_an_older_search_leaves_the_newer_covers_alone() {
             .is_none()
     );
     drop(go);
-    let event = told.recv_timeout(Duration::from_secs(5)).expect("a cover");
+    let event = told.recv_timeout(PATIENCE).expect("a cover");
     let EventKind::Cover(arrived) = event.kind else {
         panic!("not a cover");
     };
@@ -2313,7 +2315,7 @@ fn a_catalog_request_does_not_drop_the_covers_of_the_songs_nor_a_search_those_of
     drop(go);
     let mut seen: Vec<_> = (0..2)
         .map(|_| {
-            let event = told.recv_timeout(Duration::from_secs(5)).expect("a cover");
+            let event = told.recv_timeout(PATIENCE).expect("a cover");
             let EventKind::Cover(arrived) = event.kind else {
                 panic!("not a cover");
             };
@@ -2566,7 +2568,7 @@ fn reports_until(
     done: impl Fn(&[PlayerReport]) -> bool,
 ) -> Vec<PlayerReport> {
     let mut reports = harness.addons.take_reports();
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + PATIENCE;
     while !done(&reports) {
         let left = give_up.saturating_duration_since(Instant::now());
         assert!(!left.is_zero(), "timed out; got {reports:?}");

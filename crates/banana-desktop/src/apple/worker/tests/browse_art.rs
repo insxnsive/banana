@@ -682,12 +682,19 @@ fn missing_failed_or_oversized_browse_covers_leave_placeholders() {
         rig.fetcher.broken.store(broken, Ordering::SeqCst);
         rig.fetcher.size.store(size, Ordering::SeqCst);
         rig.link.0.lock().unwrap().browse_art = Art::Own;
+        // The next try of a broken one is far away, also on a slow computer.
+        rig.worker.art_registry.retry_base = Duration::from_secs(3600);
         rig.send(browse_msg(160, req(AppleBrowseView::LibraryAlbums)));
         let out = rig.until(|seen| pages(seen).iter().any(|page| page.0 == 160));
         let page = page_for(&out, 160).expect("albums page");
         assert!(page.4.iter().filter_map(item_art_key).count() == 2);
-        let late = rig.drain(Duration::from_millis(600));
         let tries = if broken { 2 } else { 6 };
+        let mut late = rig.until_rig(|rig| {
+            rig.fetcher.count.load(Ordering::SeqCst) >= tries
+                && rig.worker.art_running.is_empty()
+                && rig.worker.art_queue.is_empty()
+        });
+        late.extend(rig.drain(Duration::from_millis(600)));
         assert_eq!(rig.fetcher.count.load(Ordering::SeqCst), tries);
         assert!(browse_arts(&late).is_empty(), "{late:?}");
         assert!(rig.worker.art_running.is_empty());

@@ -12,6 +12,10 @@ mod chapters;
 mod opus;
 
 const RATE: u32 = 48_000;
+
+/// How long a test waits for something that must arrive. It only keeps a broken test from hanging forever, so it is
+/// far longer than a slow computer needs. A test that proves speed has its own limit.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
 static TEMP_ID: AtomicUsize = AtomicUsize::new(0);
 
 struct Fixtures(PathBuf);
@@ -106,7 +110,7 @@ fn wav(rate: u32, frames: u32, sample: impl Fn(u32) -> i16) -> Vec<u8> {
 }
 
 fn wait(mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + PATIENCE;
     while !check() {
         assert!(Instant::now() < deadline, "timed out waiting for playback");
         thread::sleep(Duration::from_millis(2));
@@ -146,7 +150,7 @@ impl Harness {
 
     #[track_caller]
     fn until(&mut self, check: impl Fn(&[PlayerReport]) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + PATIENCE;
         loop {
             self.reports.extend(self.engine.drain_reports());
             if check(&self.reports) {
@@ -190,7 +194,7 @@ impl Harness {
     /// Waits until the worker has at least `frames` queued ahead of the sink, or has nothing more to queue, so the sink
     /// never renders silence only because the worker was slow (the manual clock runs far faster than real time, and a busy
     /// machine can hold the worker back for longer than the sink's queue lasts). Looks at the worker's report only after a
-    /// whole turn of its loop that began once the sink had rendered everything it was told to. Gives up after two seconds
+    /// whole turn of its loop that began once the sink had rendered everything it was told to. Gives up after `PATIENCE`
     /// and says so, for a state in which the worker does not feed at all (the caller then stops waiting for a while).
     #[must_use]
     fn feed(&mut self, frames: u64) -> bool {
@@ -204,7 +208,7 @@ impl Harness {
         }
         let feed = &controls.feed;
         let first = feed.turns.load(Ordering::Acquire);
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + PATIENCE;
         loop {
             if feed.turns.load(Ordering::Acquire) >= first + 2 {
                 let ahead = feed.ahead.load(Ordering::Acquire);
@@ -417,7 +421,7 @@ fn a_song_at_its_end_is_over_and_not_broken() {
         let next = PlayerReport::Started {
             entry: slot(2).entry,
         };
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + PATIENCE;
         while !harness.reports.contains(&next) {
             assert!(Instant::now() < deadline, "{name}: {:?}", harness.reports);
             harness.advance(10);
@@ -536,11 +540,7 @@ fn reports_can_be_drained_while_resolution_is_blocked() {
     impl PathResolver for HeldPath {
         fn resolve(&self, _: &LocalId) -> Option<PathBuf> {
             self.entered.send(()).unwrap();
-            let _ = self
-                .release
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(2));
+            let _ = self.release.lock().unwrap().recv_timeout(PATIENCE);
             None
         }
     }
@@ -567,7 +567,7 @@ fn reports_can_be_drained_while_resolution_is_blocked() {
             position_ms: 0,
         }))
         .unwrap();
-    in_resolver.recv_timeout(Duration::from_secs(2)).unwrap();
+    in_resolver.recv_timeout(PATIENCE).unwrap();
     assert_eq!(engine.drain_reports(), vec![PlayerReport::Ready]);
     assert!(engine.drain_reports().is_empty());
     engine.apply(&PlayerCommand::ResetSession).unwrap();
@@ -816,7 +816,7 @@ fn an_output_held_by_another_app_is_named_and_the_next_try_opens_the_one_picked_
             Some((stream, pipe))
         }));
         engine.apply(&window(2)).unwrap();
-        let _render = opened.recv_timeout(Duration::from_secs(5)).unwrap();
+        let _render = opened.recv_timeout(PATIENCE).unwrap();
         wait(|| engine.controls.playing.load(Ordering::Acquire));
     }
 }
@@ -1125,10 +1125,17 @@ fn a_file_with_no_tags_is_measured_and_brought_to_the_reference_level() {
     let files = Fixtures::new();
     // A 997 Hz tone at -30 dBFS on both channels measures -30 LUFS and is raised to -18.
     let amplitude = 10.0_f64.powf(-30.0 / 20.0);
-    let path = files.write("quiet.wav", &wav(RATE, 4 * RATE, tone(997.0, amplitude)));
-    // The song starts at its own level and eases up to the measured one over a second or two.
-    let (out, harness) = play(&path, Some(normalization(Normalization::Track)), 3_200);
-    wait(|| harness.engine.loudness().source == LoudnessSource::Measured);
+    let path = files.write("quiet.wav", &wav(RATE, 12 * RATE, tone(997.0, amplitude)));
+    // The measurement takes real time and the song here does not, so it plays no faster than a real one until that is in.
+    let (_, mut harness) = play(&path, Some(normalization(Normalization::Track)), 100);
+    while harness.engine.loudness().source != LoudnessSource::Measured {
+        assert!(harness.elapsed_ms < 8_000, "never measured");
+        thread::sleep(Duration::from_millis(10));
+        harness.advance(10);
+    }
+    // The song started at its own level and eases up to the measured one over a second or two.
+    harness.advance(3_000);
+    let out = harness.clock.capture.lock().unwrap().0.clone();
     let expected = amplitude as f32 * 10.0_f32.powf(12.0 / 20.0);
     let tail = &out[out.len() - 2_000..];
     assert!(
@@ -1253,7 +1260,7 @@ fn the_playhead_is_where_the_song_was_heard_and_stops_with_a_pause() {
             position_ms: 0,
         }))
         .unwrap();
-    let mut render = opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let mut render = opened.recv_timeout(PATIENCE).unwrap();
     wait(|| engine.controls.playing.load(Ordering::Acquire));
     let before = Instant::now();
     let mut block = vec![0.0_f32; RATE as usize / 4];
@@ -1305,11 +1312,7 @@ fn selecting_an_output_while_playing_moves_the_current_song() {
         }
         if device == Some("slow") {
             opening.send(()).unwrap();
-            released
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap();
+            released.lock().unwrap().recv_timeout(PATIENCE).unwrap();
         }
         let (stream, pipe, render) = output::LiveStream::fake(rate, controls);
         send.send((device.map(str::to_owned), render)).unwrap();
@@ -1324,7 +1327,7 @@ fn selecting_an_output_while_playing_moves_the_current_song() {
             position_ms: 0,
         }))
         .unwrap();
-    let (device, mut old) = opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (device, mut old) = opened.recv_timeout(PATIENCE).unwrap();
     assert_eq!(device, None);
     wait(|| engine.controls.playing.load(Ordering::Acquire));
     let mut block = vec![0.0_f32; RATE as usize / 4];
@@ -1338,9 +1341,7 @@ fn selecting_an_output_while_playing_moves_the_current_song() {
 
     let generation = engine.controls.generation.load(Ordering::Acquire);
     engine.select_output_device(Some("headphones".into()));
-    let (device, mut new) = opened
-        .recv_timeout(Duration::from_secs(1))
-        .expect("live device switch");
+    let (device, mut new) = opened.recv_timeout(PATIENCE).expect("live device switch");
     assert_eq!(device.as_deref(), Some("headphones"));
     wait(|| {
         engine.controls.generation.load(Ordering::Acquire) > generation
@@ -1368,14 +1369,16 @@ fn selecting_an_output_while_playing_moves_the_current_song() {
     assert_eq!(sample, [2000.0 / 32768.0]);
 
     engine.select_output_device(Some("slow".into()));
-    opening_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    opening_rx.recv_timeout(PATIENCE).unwrap();
     new.write(&mut sample, Duration::ZERO);
     assert_eq!(sample, [2000.0 / 32768.0]);
     engine.select_output_device(Some("last".into()));
     release.send(()).unwrap();
-    let (device, _) = opened.recv_timeout(Duration::from_secs(1)).unwrap();
-    assert_eq!(device.as_deref(), Some("slow"));
-    let (device, mut last) = opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    // A worker held up for a second gives up on the slow device and opens the last one first, so either order is right.
+    let mut both = [(); 2].map(|()| opened.recv_timeout(PATIENCE).unwrap());
+    both.sort_by_key(|(device, _)| device.as_deref() == Some("last"));
+    let [(slow, _), (device, mut last)] = both;
+    assert_eq!(slow.as_deref(), Some("slow"));
     assert_eq!(device.as_deref(), Some("last"));
     wait(|| engine.controls.generation.load(Ordering::Acquire) > generation);
     assert_eq!(
@@ -1397,14 +1400,14 @@ fn selecting_an_output_while_playing_moves_the_current_song() {
     ));
     assert!(!engine.controls.playing.load(Ordering::Acquire));
     engine.apply(&PlayerCommand::Play).unwrap();
-    opening_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    opening_rx.recv_timeout(PATIENCE).unwrap();
     wait(|| engine.controls.playing.load(Ordering::Acquire));
     last.write(&mut sample, Duration::ZERO);
     assert_eq!(sample, [2000.0 / 32768.0]);
 
     let generation = engine.controls.generation.load(Ordering::Acquire);
     engine.select_output_device(None);
-    let (device, mut system) = opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (device, mut system) = opened.recv_timeout(PATIENCE).unwrap();
     assert_eq!(device, None);
     // Opening the fake stream can finish before the worker commits the switch.
     wait(|| {
@@ -1432,7 +1435,7 @@ fn selecting_an_output_while_playing_moves_the_current_song() {
     }));
     assert!(opened.try_recv().is_err());
     release.send(()).unwrap();
-    let (device, _) = opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (device, _) = opened.recv_timeout(PATIENCE).unwrap();
     assert_eq!(device.as_deref(), Some("slow"));
 }
 
@@ -1986,7 +1989,7 @@ fn exclusive_mode_switches_live_at_the_same_second_and_never_beside_another_stre
     let mut engine = NativeEngine::new(resolver([(1, song)]), SinkFactory::Cpal);
     let fake = fake_outputs(&engine, None, None);
     play_window(&mut engine, &[1]);
-    let (request, mut shared) = fake.opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (request, mut shared) = fake.opened.recv_timeout(PATIENCE).unwrap();
     assert!(!request.choice.exclusive);
     wait(|| engine.controls.playing.load(Ordering::Acquire));
     let mut block = vec![0.0_f32; RATE as usize / 4];
@@ -2003,7 +2006,7 @@ fn exclusive_mode_switches_live_at_the_same_second_and_never_beside_another_stre
     engine.set_output_quality(exclusive_quality());
     let (request, mut exclusive) = fake
         .opened
-        .recv_timeout(Duration::from_secs(1))
+        .recv_timeout(PATIENCE)
         .expect("exclusive stream");
     assert!(request.choice.exclusive);
     assert_eq!(
@@ -2039,7 +2042,7 @@ fn exclusive_mode_switches_live_at_the_same_second_and_never_beside_another_stre
     wait(|| fake.alive.load(Ordering::Acquire) == 0);
     assert!(fake.opened.recv_timeout(Duration::from_millis(50)).is_err());
     engine.apply(&PlayerCommand::Play).unwrap();
-    let (request, mut resumed) = fake.opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (request, mut resumed) = fake.opened.recv_timeout(PATIENCE).unwrap();
     assert!(request.choice.exclusive);
     assert!(!fake.overlap.load(Ordering::Acquire));
     wait(|| engine.controls.playing.load(Ordering::Acquire));
@@ -2052,7 +2055,7 @@ fn exclusive_mode_switches_live_at_the_same_second_and_never_beside_another_stre
 
     // Back to shared mode, again by closing the exclusive stream first.
     engine.set_output_quality(OutputQuality::default());
-    let (request, _) = fake.opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (request, _) = fake.opened.recv_timeout(PATIENCE).unwrap();
     assert!(!request.choice.exclusive);
     wait(|| fake.alive.load(Ordering::Acquire) == 1);
     let reports = engine.drain_reports();
@@ -2098,7 +2101,7 @@ fn an_exclusive_device_is_held_only_while_a_song_plays() {
 
     // Play takes the device for itself and goes on from that second.
     engine.apply(&PlayerCommand::Play).unwrap();
-    let (request, mut exclusive) = fake.opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (request, mut exclusive) = fake.opened.recv_timeout(PATIENCE).unwrap();
     assert!(request.choice.exclusive);
     wait(|| engine.controls.playing.load(Ordering::Acquire));
     let mut sample = [0.0_f32];
@@ -2117,7 +2120,7 @@ fn an_exclusive_device_is_held_only_while_a_song_plays() {
 
     // Play takes it again.
     engine.apply(&PlayerCommand::Play).unwrap();
-    let (request, _) = fake.opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (request, _) = fake.opened.recv_timeout(PATIENCE).unwrap();
     assert!(request.choice.exclusive);
     assert!(!fake.overlap.load(Ordering::Acquire));
 }
@@ -2134,7 +2137,7 @@ fn a_refused_exclusive_request_plays_shared_and_says_why() {
     );
     engine.set_output_quality(exclusive_quality());
     play_window(&mut engine, &[1]);
-    let (_, mut render) = fake.opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (_, mut render) = fake.opened.recv_timeout(PATIENCE).unwrap();
     wait(|| engine.controls.playing.load(Ordering::Acquire));
     let mut sample = [0.0_f32];
     render.write(&mut sample, Duration::ZERO);
@@ -2175,7 +2178,7 @@ fn a_new_resampler_quality_restarts_only_a_song_that_is_being_converted() {
     let mut engine = NativeEngine::new(resolver([(1, song.clone())]), SinkFactory::Cpal);
     let fake = fake_outputs(&engine, Some(RATE), None);
     play_window(&mut engine, &[1]);
-    let (_, mut render) = fake.opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (_, mut render) = fake.opened.recv_timeout(PATIENCE).unwrap();
     wait(|| engine.controls.playing.load(Ordering::Acquire));
     let mut block = vec![0.0_f32; RATE as usize / 2];
     render.write(&mut block, Duration::ZERO);
@@ -2214,7 +2217,7 @@ fn a_new_resampler_quality_restarts_only_a_song_that_is_being_converted() {
     let mut same = NativeEngine::new(resolver([(1, song)]), SinkFactory::Cpal);
     let fake = fake_outputs(&same, Some(44_100), None);
     play_window(&mut same, &[1]);
-    let (_, mut render) = fake.opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (_, mut render) = fake.opened.recv_timeout(PATIENCE).unwrap();
     wait(|| same.controls.playing.load(Ordering::Acquire));
     let mut block = vec![0.0_f32; 4_410];
     render.write(&mut block, Duration::ZERO);
@@ -2246,14 +2249,18 @@ fn a_crossfade_between_16_bit_files_is_dithered_and_the_rest_stays_exact() {
             position_ms: 0,
         }))
         .unwrap();
-    let (_, mut render) = fake.opened.recv_timeout(Duration::from_secs(1)).unwrap();
+    let (_, mut render) = fake.opened.recv_timeout(PATIENCE).unwrap();
     wait(|| engine.controls.playing.load(Ordering::Acquire));
 
-    // Each block says whether it holds mixed samples, and whether the output reported it as exact.
+    // Each block says whether it holds mixed samples, and whether the output reported it as exact. The device plays far
+    // faster than real time, so before each block the worker takes a whole turn that began after the one before. On a busy
+    // machine it can be held back for longer than the queue lasts, and the silence that leaves would end the test early.
+    let turns = &engine.controls.feed.turns;
     let mut blocks: Vec<(bool, bool)> = Vec::new();
     let mut block = vec![0.0_f32; RATE as usize / 20];
     for _ in 0..600 {
-        thread::sleep(Duration::from_millis(5));
+        let played = turns.load(Ordering::Acquire);
+        wait(|| turns.load(Ordering::Acquire) >= played + 2);
         render.write(&mut block, Duration::ZERO);
         let heard: Vec<f32> = block.iter().copied().filter(|s| s.abs() > 1e-6).collect();
         if heard.is_empty() {

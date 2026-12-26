@@ -4,7 +4,7 @@ Banana is a Windows music player with a Rust desktop shell and a plain HTML, CSS
 
 ## Setup
 
-Banana builds and runs on Windows only. On other systems the desktop binary exits with a message, and CI runs on `windows-latest`.
+Banana runs on Windows only. The code also builds on macOS, where the desktop binary exits with a message. CI runs on `windows-latest` and `macos-15`.
 
 You need:
 
@@ -52,7 +52,7 @@ git diff --check
 - To run one Rust crate or module: `cargo test --locked -p banana-host`, or `cargo test --locked -p banana-desktop --lib apple::worker::tests`.
 - Workspace lints deny `dbg!`, `println!` and `eprintln!`. The few exceptions, such as `build.rs`, carry an explicit `#[allow]`. `unsafe` code is forbidden outside `banana-win32`.
 
-Every behavior change comes with a test. Rust tests sit next to the code they test. Interface tests import the page modules in Node with the browser stand-ins from `tests/ui/env.mjs`.
+Every behavior change comes with a test. Rust tests sit next to the code they test. A Rust test that needs Windows is marked `#[cfg_attr(not(windows), ignore = "the reason")]`, so the macOS job skips it. Interface tests import the page modules in Node with the browser stand-ins from `tests/ui/env.mjs`.
 
 CI does not drive the native window or play through a real audio device, and nobody has run the Apple Music code against a live account. Try visual and audio changes in the running app.
 

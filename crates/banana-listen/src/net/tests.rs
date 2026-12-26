@@ -1,7 +1,9 @@
 use super::*;
 use std::sync::mpsc::RecvTimeoutError;
 
-const WAIT: Duration = Duration::from_secs(10);
+/// How long a test waits for something that must arrive. It only keeps a broken test from hanging forever, so it is
+/// far longer than a slow computer needs. A test that proves speed has its own limit.
+const WAIT: Duration = Duration::from_secs(60);
 
 fn free_udp_port() -> u16 {
     UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))

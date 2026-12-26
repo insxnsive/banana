@@ -15,6 +15,7 @@ use super::{
     route::{REMOVAL_FILE, ask_removal},
 };
 use crate::addons::{PLAY_TIMEOUT, SpotifyNews};
+use crate::tests::PATIENCE;
 use banana_core::ids::{AddonTrackRef, EntryId, TrackIdentity};
 use banana_core::player::{
     PlayerCommand, PlayerReport, PlayerWindow, UnavailableReason, WindowRev, WindowSlot,
@@ -1236,7 +1237,7 @@ fn a_song_the_add_on_plays_stays_there_when_soloist_gets_set_up_or_turned_on() {
 
 /// Polls until Soloist's state is `state`.
 fn until_state(route: &mut SpotifyRoute, addons: &mut AddonSide, state: State) {
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + PATIENCE;
     while route.view().soloist.state != state {
         assert!(Instant::now() < until, "still {:?}", route.view());
         pass(route, addons, Instant::now());
@@ -1291,7 +1292,7 @@ fn a_song_goes_on_after_soloist_signed_in_again() {
     write_port(&setup, fake.port);
     starts(&mut route, &mut addons, 1);
     fake.out.send(Out::Text(auth_state(false))).unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + PATIENCE;
     while route.view().soloist.state != State::Starting {
         assert!(Instant::now() < until);
         pass(&mut route, &mut addons, Instant::now());
@@ -1303,7 +1304,7 @@ fn a_song_goes_on_after_soloist_signed_in_again() {
 
 /// Polls the route with real time until Soloist is ready.
 fn route_ready(route: &mut SpotifyRoute) {
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + PATIENCE;
     while route.view().soloist.state != State::Ready {
         assert!(Instant::now() < until, "still {:?}", route.view());
         route.poll(&mut AddonSide::default(), Instant::now());
@@ -1399,7 +1400,7 @@ fn a_marked_account_gets_soloist_started_and_its_songs_played_there() {
     );
     fake.out.send(Out::Text(track(A))).unwrap();
     fake.out.send(Out::Text(status("playing"))).unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + PATIENCE;
     let mut reports = Vec::new();
     while !reports.contains(&PlayerReport::Started { entry: entry(1) }) {
         assert!(Instant::now() < until, "only {reports:?}");
@@ -1459,7 +1460,7 @@ fn a_ready_soloist_takes_over_the_song_spotify_refused() {
 
 /// Runs the core loop's part until entry `raw` has started. Fails at once when it is reported failed or paused.
 fn starts(route: &mut SpotifyRoute, addons: &mut AddonSide, raw: u64) {
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + PATIENCE;
     let mut reports = Vec::new();
     while !reports.contains(&PlayerReport::Started { entry: entry(raw) }) {
         assert!(
@@ -1717,7 +1718,7 @@ fn soloist_stops_after_half_an_hour_and_play_starts_it_again_where_the_song_was(
     route.player(&load(window(1, 1, A, true)), &mut addons, now);
     fake.out.send(Out::Text(track(A))).unwrap();
     fake.out.send(Out::Text(status("playing"))).unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + PATIENCE;
     while !route
         .take_reports()
         .iter()

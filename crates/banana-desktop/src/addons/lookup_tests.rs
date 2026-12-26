@@ -78,7 +78,7 @@ fn ready() -> Harness {
 
 fn answer_to(harness: &mut Harness, lookup: u32) -> Looked {
     // As long as `Harness::until` waits: a busy runner is slow to start the add-on.
-    let give_up = Instant::now() + Duration::from_secs(30);
+    let give_up = Instant::now() + PATIENCE;
     loop {
         if let Some((_, looked)) = harness
             .addons

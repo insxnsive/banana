@@ -45,6 +45,9 @@ export function installEnv({retried = false} = {}) {
     get: (target, op) => op in target ? target[op] : payload => { if (retried || !RETRIED.has(op)) calls.push([op, payload]); return op === 'search' ? 1 : null; }
   });
   globalThis.window = { banana: bridge };
+  // The page reads the system from navigator, where Node answers with the one the tests run on. They see Windows everywhere;
+  // onMac is for the ones about the Mac.
+  setNavigator({ platform: 'Win32' });
   // The page reports a failed host message with console.warn; a test must see it, not pass over it.
   const warn = console.warn;
   console.warn = (...args) => { warn(...args); throw new Error('page warning: ' + args.join(' ')); };
@@ -53,6 +56,14 @@ export function installEnv({retried = false} = {}) {
     take: () => calls.splice(0),
     el: s => document.querySelector(s)
   };
+}
+
+const setNavigator = value => Object.defineProperty(globalThis, 'navigator', { value, configurable: true, writable: true });
+// Runs fn, which must not be async, with the page on a Mac, then puts the system back.
+export function onMac(fn) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  setNavigator({ platform: 'MacIntel' });
+  try { return fn(); } finally { Object.defineProperty(globalThis, 'navigator', before); }
 }
 
 // The page sends a list in messages of many songs. This gives one [op, { track }] per song, in the order they play. The songs

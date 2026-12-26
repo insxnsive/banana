@@ -282,6 +282,12 @@ fn a_repeated_search_comes_from_cache_and_an_older_waiting_search_is_never_sent(
     let out = rig.browse(511, search_req("  CRUSH "));
     assert!(page_for(&out, 511).is_some());
     assert_eq!(search_terms(&rig).len(), 1);
+    // Earlier reads end first, so both slots are free.
+    let end = Instant::now() + PATIENCE;
+    while rig.worker.catalog.in_flight() > 0 {
+        assert!(Instant::now() < end, "the slots are still taken");
+        rig.drain(Duration::from_millis(5));
+    }
     // Fast typing: two reads go out, the third waits; a fourth term replaces the waiting one, which is answered stale
     // and never sent.
     rig.link.0.lock().unwrap().hold_search = true;

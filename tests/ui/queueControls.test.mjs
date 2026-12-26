@@ -48,7 +48,7 @@ const reset = () => { quiet(0, 'added', ''); resetProviderState(); setRoute({ na
 const ids = Array.from({ length: 4 }, (_, i) => 'd10' + (i + 1));
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const waitForCalls = async (count, ops, ms = 4000) => {
+const waitForCalls = async (count, ops, ms = 60000) => {
  const start = Date.now();
  while (env.calls.filter(([op]) => ops.includes(op)).length < count) {
   if (Date.now() - start > ms) throw new Error('timed out waiting for queued commands');

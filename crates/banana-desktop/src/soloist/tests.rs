@@ -5,6 +5,7 @@ use super::protocol::{Command, Event, Status};
 use super::runner::*;
 use super::unpack::tests::zip;
 use super::ws::server;
+use crate::tests::PATIENCE;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::net::{TcpListener, TcpStream};
@@ -336,9 +337,9 @@ pub(crate) fn write_port(setup: &Setup, port: u16) {
     std::fs::write(data.join("ws.port"), format!("{port}\n")).unwrap();
 }
 
-/// Polls with real time until `done`, for at most 5 seconds.
+/// Polls with real time until `done`, for at most `PATIENCE`.
 pub(crate) fn poll_until(soloist: &mut Soloist, done: impl Fn(&Soloist) -> bool) {
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + PATIENCE;
     while !done(soloist) {
         assert!(Instant::now() < until, "still {:?}", soloist.view());
         soloist.poll(Instant::now());
@@ -348,7 +349,7 @@ pub(crate) fn poll_until(soloist: &mut Soloist, done: impl Fn(&Soloist) -> bool)
 
 /// Waits until the fake heard `count` commands.
 pub(crate) fn heard(fake: &FakeSoloist, count: usize) -> Vec<String> {
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + PATIENCE;
     loop {
         let commands = fake.commands.lock().unwrap().clone();
         if commands.len() >= count {

@@ -506,12 +506,16 @@ test('an --importer that is not an existing regular file is refused, so no exten
     assert.throws(() => main(args(missing), { env: {} }), unresolved);
   }
 
-  // A folder, also one named like the importer.
+  // A folder, also one named like the importer. On macOS and Linux a folder has several links by nature, its own "." is one,
+  // so there it can be refused for those first.
   const folder = path.join(dir, EXE);
   fs.mkdirSync(folder);
+  const [why, said] = process.platform === 'win32'
+    ? [/cannot be resolved/, unresolved]
+    : [/cannot be resolved|hard links/, /--importer is refused: it is a (path that cannot be resolved|file that has other names)/];
   for (const d of [priv, folder]) {
-    assert.match(String(resolveImporter(d).refused), /cannot be resolved/, d);
-    assert.throws(() => main(args(d), { env: {} }), unresolved);
+    assert.match(String(resolveImporter(d).refused), why, d);
+    assert.throws(() => main(args(d), { env: {} }), said);
   }
 });
 

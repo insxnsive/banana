@@ -737,16 +737,21 @@ fn playlist_counts_wait_for_page_reads_and_keep_a_steady_pace() {
         "counts wait while a page read is open"
     );
     // Then they go one at a time at the configured pace, not back to back.
-    rig.worker.browse.policy.count_pace = Duration::from_millis(150);
+    let pace = Duration::from_secs(60);
+    rig.worker.browse.policy.count_pace = pace;
     rig.release_all_browse();
     let out = rig.until(|seen| page_for(seen, 321).is_some());
     assert!(page_for(&out, 321).is_some());
-    rig.drain(Duration::from_millis(200));
-    let started = count_reads(&rig) - before;
-    assert!(
-        (1..=2).contains(&started),
-        "about one count page per pace interval, saw {started}"
-    );
+    for started in 1..=2 {
+        rig.until_rig(|rig| count_reads(rig) >= before + started);
+        rig.drain(Duration::from_millis(80));
+        assert_eq!(
+            count_reads(&rig) - before,
+            started,
+            "one count page per pace interval"
+        );
+        rig.worker.clock -= pace;
+    }
 }
 
 #[test]

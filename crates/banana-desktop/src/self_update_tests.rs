@@ -135,14 +135,16 @@ fn a_signed_newer_release_is_downloaded_checked_and_held() {
     assert_eq!(ready.version, "0.2.2");
     assert_eq!(std::fs::read(&ready.path).unwrap(), SETUP);
     assert_eq!(told.last(), Some(&100));
-    // Held: nobody can write or delete it while Banana has it open.
-    assert!(
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&ready.path)
-            .is_err()
-    );
-    assert!(std::fs::remove_file(&ready.path).is_err());
+    // Held: nobody can write or delete it while Banana has it open. Only Windows locks an open file like that.
+    if cfg!(windows) {
+        assert!(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&ready.path)
+                .is_err()
+        );
+        assert!(std::fs::remove_file(&ready.path).is_err());
+    }
     let path = ready.path.clone();
     ready.discard();
     assert!(!path.exists());

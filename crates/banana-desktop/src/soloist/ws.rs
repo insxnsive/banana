@@ -372,11 +372,12 @@ pub(crate) mod server {
 mod tests {
     use super::server::*;
     use super::*;
+    use crate::tests::PATIENCE;
     use std::net::TcpListener;
     use std::time::Instant;
 
     fn wait(connection: &mut Connection) -> Incoming {
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + PATIENCE;
         loop {
             if let Some(message) = connection.try_next() {
                 return message;
@@ -418,7 +419,7 @@ mod tests {
             write_text(&mut stream, r#"{"type":"auth_state"}"#).unwrap();
             (got, opcode, payload)
         });
-        let mut connection = Connection::open(port, Duration::from_secs(5)).unwrap();
+        let mut connection = Connection::open(port, PATIENCE).unwrap();
         connection
             .send(r#"{"type":"command","command":"get_state"}"#)
             .unwrap();
@@ -463,7 +464,7 @@ mod tests {
             stream.write_all(&frame).unwrap();
             thread::sleep(Duration::from_millis(200));
         });
-        let mut connection = Connection::open(port, Duration::from_secs(5)).unwrap();
+        let mut connection = Connection::open(port, PATIENCE).unwrap();
         assert_eq!(wait(&mut connection), Incoming::Closed);
         server.join().unwrap();
     }
