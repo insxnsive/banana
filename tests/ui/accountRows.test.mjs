@@ -515,6 +515,8 @@ test('Play songs from lists only services that can play now, without rewriting t
  assert.deepEqual(listed().ids, [], 'installing or off cannot play');
  show([soundcloud(), spotify({account: {state: 'signedOut'}})]);
  assert.deepEqual(listed().ids, ['soundcloud', 'local'], 'SoundCloud has no account to sign in to; Spotify needs one');
+ show([soundcloud({capabilities: ['search', 'account', 'play'], account: {state: 'signedOut'}}), spotify({state: 'available'})]);
+ assert.deepEqual(listed().ids, ['soundcloud', 'local'], 'SoundCloud plays signed out: its sign-in is optional');
  show([soundcloud(), spotify({account: {state: 'signedIn', display: 'a'}})]);
  assert.deepEqual(listed().ids, ['spotify', 'soundcloud', 'local']);
  assert.equal(listed().checked, 'spotify', 'the saved choice');

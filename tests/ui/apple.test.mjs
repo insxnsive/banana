@@ -346,7 +346,7 @@ test('a player whose files are gone has the warning triangle, and no other statu
   assert.match(card(), /class="kmark w" aria-label="The Apple Music player isn&#39;t installed\. Install Banana again\."/);
 });
 
-test('Play songs from leaves Apple Music out while its player is missing, and keeps the saved choice', () => {
+test('Play songs from leaves Apple Music out while its player is missing or altered, and keeps the saved choice', () => {
   const playFrom = () => sectionHtml('accounts').split('<div class="krow').find(row => row.includes('id="lbl-playFrom"')) || '';
   const saved = store.settings.playFrom;
   store.settings.playFrom = 'apple';
@@ -355,6 +355,11 @@ test('Play songs from leaves Apple Music out while its player is missing, and ke
   assert.equal(store.settings.playFrom, 'apple');
   status('signedOut', { click: 1 });
   assert.match(playFrom(), /Apple Music/, 'installed but signed out keeps the choice');
+  status('unavailable', { reason: 'helperAltered' });
+  assert.doesNotMatch(playFrom(), /Apple Music/, 'altered files cannot play');
+  assert.equal(store.settings.playFrom, 'apple');
+  status('unavailable', { reason: 'configureFailed' });
+  assert.match(playFrom(), /Apple Music/, 'a start that failed another way can be tried again, so the choice stays');
   store.settings.playFrom = saved;
 });
 

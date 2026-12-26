@@ -1,5 +1,5 @@
 /* Settings > Accounts: the Banana account, the music services and their add-ons, and the service songs play from. */
-import {addonRowsHtml, servicePlayable} from '../addons.js';
+import {addonRowsHtml, canProviderSearch, servicePlayable} from '../addons.js';
 import {appleOn, appleSays} from '../apple.js';
 import {hasOp} from '../host.js';
 import {SERVICES, SERVICE_NAMES} from '../logic/playlists.js';
@@ -57,12 +57,13 @@ export const PLAY_FROM_NOTE = 'Preferred service when a song is on more than one
 /* One choice of service for songs that search finds on more than one. It is the page's own setting, saved with the others, and
    search follows it at once. */
 function playFromRow() {
- // Apple Music is listed only while Banana has it and its player's files are there. Without it the choice sits on the
- // service songs really play from: the next one down the list.
- // A streaming add-on is listed only while it can play: installed, on, and signed in where it has an account. The saved
- // choice is never rewritten for that; the choice just sits on the first service left.
- const apple = appleOn() && appleSays().state !== 'notInstalled';
- const shown = PLAY_FROM.filter(id => (id !== 'apple' || apple) && (id !== 'spotify' && id !== 'soundcloud' || servicePlayable(id)));
+ // Apple Music is listed only while Banana has it and its player's files are there and unchanged. Without it the choice sits
+ // on the service songs really play from: the next one down the list.
+ // A streaming add-on is listed only while it can play: installed, on, and signed in where it needs an account. SoundCloud
+ // needs none: its sign-in is for the listener's own library. The saved choice is never rewritten for that; the choice
+ // just sits on the first service left.
+ const apple = appleOn() && !appleSays().reinstall;
+ const shown = PLAY_FROM.filter(id => (id !== 'apple' || apple) && (id !== 'spotify' && id !== 'soundcloud' || servicePlayable(id) || id === 'soundcloud' && canProviderSearch(id)));
  const saved = PLAY_FROM.includes(store.settings.playFrom) ? store.settings.playFrom : PLAY_FROM[0];
  // With one choice left (this computer) there is nothing to pick, so the row is not drawn.
  if (shown.length < 2) return '';
