@@ -106,8 +106,9 @@ const providerSearches = new Map();
 const providerArtists = new Map();
 const providerCollections = new Map();
 let pendingUninstall = null;
-// The add-on the host was asked to remove, until its next list.
+// The add-on the host was asked to remove ({id, problem it had then}), until a list shows how that ended.
 let removing = null;
+const UNINSTALL_PROBLEMS = new Set(['notRemoved', 'sessionNotRemoved']);
 // Whether the host has sent its list yet. Before that nothing is known about an add-on.
 let listed = false;
 let installingFocusId = null;
@@ -267,6 +268,14 @@ function restoreAddonFocus(id) {
   || focusAddonRow(id);
 }
 
+/* The host can send the add-on as it was before it is gone: SoundCloud's sign-in window is closed first. A list without it,
+   or with a new problem or one of uninstalling, ends the wait. So does an install that got in first. */
+function stillRemoving() {
+ const a = ADDONS.list.find(one => one.id === removing.id);
+ return !!a && a.state !== 'available' && a.state !== 'installing'
+  && (!a.problem || (a.problem === removing.problem && !UNINSTALL_PROBLEMS.has(a.problem)));
+}
+
 export function onAddons(payload) {
  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.addons)) return;
  const clearedId = pendingUninstall;
@@ -294,9 +303,9 @@ export function onAddons(payload) {
  const checked = ADDONS.checking;
  ADDONS.checking = payload.checking_updates === true;
  listed = true;
- removing = null;
+ if (removing && !stillRemoving()) removing = null;
  pendingUninstall = null;
- postUninstallFocusId = null;
+ if (!removing) postUninstallFocusId = null;
  addonNotices.clear();
  for (const addon of ADDONS.list) {
   // After Check for add-on updates its button says so for all of them.
@@ -580,7 +589,7 @@ export function confirmUninstallAddon(id) {
   return false;
  }
  postUninstallFocusId = addon.id;
- removing = addon.id;
+ removing = {id: addon.id, problem: addon.problem};
  send('uninstallAddon', {id: addon.id});
  refreshSettingsSafe();
  focusAddonRow(addon.id);
@@ -723,7 +732,7 @@ function rowModel(addon, label) {
   model.main = [rowBtn('cancelUninstallAddon', 'Keep', id), rowBtn('confirmUninstallAddon', 'Remove', id)];
   return model;
  }
- if (removing === addon.id) {
+ if (removing?.id === addon.id) {
   model.status = 'Removing...';
   model.main = [waitBtn('Removing...', id)];
   return model;

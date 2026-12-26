@@ -703,6 +703,34 @@ test('a row says Loading until the host sends its list, and Removing while an ad
  resetAddons();
 });
 
+test('Removing stays until a list shows how the uninstall ended', () => {
+ const status = () => statusOf(rowOf(sectionHtml('accounts'), SC));
+ const remove = (over) => {
+  resetAddons();
+  onAddons({addons: [soundcloud(over)]});
+  assert.equal(requestUninstallAddon(SC), true);
+  assert.equal(confirmUninstallAddon(SC), true);
+ };
+ // With SoundCloud's sign-in window open the host answers at once with the add-on still there, and removes it later.
+ remove();
+ onAddons({addons: [soundcloud()]});
+ onAddons({addons: [soundcloud({state: 'off', enabled: false})]});
+ assert.equal(status(), 'Removing...');
+ onAddons({addons: [soundcloud({state: 'available'})]});
+ assert.equal(status(), 'Not installed');
+ // A failed update's line was there before, so it says nothing about this uninstall.
+ remove({problem: 'downloadFailed'});
+ onAddons({addons: [soundcloud({problem: 'downloadFailed'})]});
+ assert.equal(status(), 'Removing...');
+ // Every way it can fail ends it, also the same failure a second time, and so does an update that got in first.
+ for (const [before, after] of [[{}, {problem: 'sessionNotRemoved'}], [{problem: 'notRemoved'}, {state: 'off', problem: 'notRemoved'}], [{}, {state: 'installing'}]]) {
+  remove(before);
+  onAddons({addons: [soundcloud(after)]});
+  assert.notEqual(status(), 'Removing...', JSON.stringify(after));
+ }
+ resetAddons();
+});
+
 test('focus follows the row: installing holds it on the row, then it returns to the next control', () => {
  resetAddons();
  const prevQs = globalThis.document.querySelector;
