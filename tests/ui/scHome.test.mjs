@@ -137,6 +137,85 @@ test('an add-on without artist pages is not asked for one again and again', asyn
  assert.ok(draws <= 2, 'drawn ' + draws + ' times');
 });
 
+// The add-on's account check, seen from what is on screen: nothing here draws Home by hand.
+const onScreen = () => env.el('#view').innerHTML;
+const report = list => onBridge({op: 'addons', payload: {addons: list}});
+const checking = () => addon({account: {state: 'checking'}});
+const LOADING = /Loading from SoundCloud/;
+
+test('a check that ends signed out before Home is drawn leaves no loading line waiting', async () => {
+ start(true, false, [checking()]);
+ setRoute({name: 'liked'});
+ report([addon()]);
+ setRoute({name: 'home'});
+ section();
+ await tick();
+ assert.deepEqual(asked(), ['trending']);
+ answer('trending', {tracks: [track(1)]});
+ assert.match(onScreen(), /Song 1/);
+});
+
+for (const [how, after] of [
+ ['signed out', addon()],
+ ['with a kept sign-in that could not be checked', addon({account: {state: 'signedOut', problem: 'sessionRestoreFailed'}})],
+ ['on the way to a sign-in', addon({account: {state: 'signingIn', window: true}})]
+]) {
+ test('Home leaves the loading line when the check ends ' + how, async () => {
+  start(true, false, [checking()]);
+  assert.match(onScreen(), LOADING);
+  await tick();
+  assert.deepEqual(asked(), [], 'nothing is asked before the check ends');
+  report([after]);
+  await tick();
+  assert.deepEqual(asked(), ['trending'], 'Home reads the public shelves without another page being opened');
+  answer('trending', {tracks: [track(1)]});
+  assert.match(onScreen(), /Song 1/);
+  assert.doesNotMatch(onScreen(), LOADING);
+ });
+}
+
+test('an add-on that stops during the check takes the loading line with it', () => {
+ start(true, false, [checking()]);
+ assert.match(onScreen(), LOADING);
+ report([addon({state: 'failed', account: undefined})]);
+ assert.doesNotMatch(onScreen(), LOADING);
+});
+
+test('a later check keeps the shelves on screen, and Home is not drawn again for it', async () => {
+ start(true);
+ section();
+ await tick();
+ answer('trending', {tracks: [track(1)]});
+ await tick();
+ answer('picks', {rows: []});
+ env.take();
+ env.el('#view').innerHTML = 'untouched';
+ report([checking()]);
+ report([addon()]);
+ report([addon()]);
+ assert.equal(onScreen(), 'untouched');
+ report([checking()]);
+ assert.match(section(), /Song 1/, 'Home drawn during the check still has them');
+ assert.doesNotMatch(section(), LOADING);
+ await tick();
+ assert.deepEqual(asked(), []);
+});
+
+test('a check that never ends gives way to the public shelves', async t => {
+ t.mock.timers.enable({apis: ['setTimeout']});
+ start(true, false, [checking()]);
+ assert.match(onScreen(), LOADING);
+ t.mock.timers.tick(34000);
+ await Promise.resolve();
+ assert.deepEqual(asked(), [], 'the host still has time to end the check');
+ t.mock.timers.tick(1000);
+ await Promise.resolve();
+ assert.deepEqual(asked(), ['trending']);
+ answer('trending', {tracks: [track(1)]});
+ assert.match(onScreen(), /Song 1/);
+ assert.doesNotMatch(onScreen(), LOADING);
+});
+
 test('turning it off from the row menu drops the answers at once', async () => {
  start(true);
  section();

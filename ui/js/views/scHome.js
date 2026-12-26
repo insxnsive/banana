@@ -22,6 +22,9 @@ import {renderView} from './index.js';
 
 /* The host gives up after 15 s and says so; this only covers an answer that never comes. */
 const TIMEOUT_MS = 17000;
+/* The host ends an account check after two 15 s waits at most (the account, then the kept sign-in). This covers one that
+   never ends. */
+const CHECK_TIMEOUT_MS = 35000;
 const MAX_SONGS = 30;
 const MAX_ROWS = 3;
 const MAX_CARDS = 20;
@@ -32,7 +35,7 @@ const STOPS = new Set(['rateLimited', 'offline', 'off']);
 /* Answers that asking again would not change: nobody signed in, nothing there, or not offered. */
 const SETTLED = new Set(['signedOut', 'notFound', 'unsupported']);
 
-export const SCH = {key: null, shelves: new Map(), busy: null, stopped: false, played: null, artist: null, artTimer: 0};
+export const SCH = {key: null, shelves: new Map(), busy: null, stopped: false, played: null, artist: null, artTimer: 0, check: null};
 
 const homeAddon = () => hasOp('providerHome') && typeof H.settings?.soundcloudHome === 'boolean'
  ? ADDONS.list.find(a => a.state === 'on' && a.source === 'soundcloud' && a.capabilities.includes('home')) || null : null;
@@ -46,16 +49,37 @@ function clear() {
  SCH.shelves.clear();
  Object.assign(SCH, {busy: null, stopped: false, artist: null, artTimer: 0});
 }
-/* After every `addons` and `settings` message: another account, no add-on or the choice turned off drops every answer. */
+const checking = addon => addon?.account?.state === 'checking';
+/* True while Home still waits for the add-on to say whether anyone is signed in. */
+function waitForCheck() {
+ if (!SCH.check) {
+  const check = SCH.check = {over: false, timer: 0};
+  check.timer = setTimeout(() => { check.over = true; redraw(); }, CHECK_TIMEOUT_MS);
+  check.timer.unref?.();
+ }
+ return !SCH.check.over;
+}
+/* True when Home was waiting for a check. */
+function endCheckWait() {
+ if (!SCH.check) return false;
+ clearTimeout(SCH.check.timer);
+ SCH.check = null;
+ return true;
+}
+
+/* After every `addons` and `settings` message: another account, no add-on or the choice turned off drops every answer.
+   True when Home has to be drawn again. */
 export function syncScHome() {
  const addon = homeAddon();
  const key = addon && scHomeChoice() ? addon.id + '\u0000' + (SCL.key || '') : null;
- if (key === SCH.key) return false;
+ // A check that ends signed out leaves the key as it was, and the loading line drawn for it still has to go.
+ const waited = (!key || !checking(addon)) && endCheckWait();
+ if (key === SCH.key) return waited;
  clear();
  SCH.key = key;
  return true;
 }
-export function resetScHome() { clear(); SCH.key = null; SCH.played = null; }
+export function resetScHome() { clear(); endCheckWait(); SCH.key = null; SCH.played = null; }
 export function scHomeSettingChanged() { syncScHome(); redraw(); }
 
 const redraw = () => { if (route.name === 'home' || route.name === 'scShelf') renderView({keepFocus: true}); };
@@ -270,8 +294,9 @@ export function scHomeDraw() {
  if (!addon) return null;
  if (!scHomeChoice()) return H.settings.soundcloudHomeHidden ? null : {body: offerHtml()};
  const loading = '<p class="scmsg" role="status">Loading from SoundCloud...</p>';
- // Whether anyone is signed in decides what is asked for, so that is waited for.
- if (addon.account?.state === 'checking') return {body: loading, busy: true};
+ // Whether anyone is signed in decides what is asked for, so that is waited for. Shelves already here stay through a later
+ // check, and a check that never ends gives way to the public shelves.
+ if (checking(addon) && !SCH.shelves.size && waitForCheck()) return {body: loading, busy: true};
  syncScHome();
  moreFrom();
  const songs = key => ({key, title: titleOf(key), html: songShelf(key)}), more = songs('more');
