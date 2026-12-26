@@ -9,6 +9,7 @@ const {onBridge} = await import('../../ui/js/host.js');
 const {resetAddons} = await import('../../ui/js/addons.js');
 const {listenerDocument, store} = await import('../../ui/js/state.js');
 const {viewHome} = await import('../../ui/js/views/home.js');
+const {viewLibrary, viewLiked} = await import('../../ui/js/views/library.js');
 const {serviceSectionHtml} = await import('../../ui/js/views/homeServices.js');
 const {selectSource, viewSearch} = await import('../../ui/js/views/search.js');
 const {setRoute} = await import('../../ui/js/router.js');
@@ -124,4 +125,16 @@ test('a search names no single service while none is set up, and says how Spotif
   assert.ok(viewSearch('zzzz').includes('Nothing from Spotify. ' + line + ' Try All sources.'), state);
  }
  selectSource('all');
+});
+
+test('Library and Liked songs offer Apple Music only to somebody who used it', () => {
+ fresh([{id: 'al.c', size: 3}]);
+ apple('signedOut');
+ addons([]);
+ const pages = () => viewLibrary({name: 'library'}) + viewLiked({name: 'liked'});
+ assert.doesNotMatch(pages(), /Apple Music/);
+ // Somebody who was signed out keeps the source and the way back in.
+ store.appleUsed = true;
+ assert.match(viewLibrary({name: 'library'}), /Apple Music/);
+ assert.match(viewLiked({name: 'liked'}), /Apple Music/);
 });

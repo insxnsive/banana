@@ -1,4 +1,5 @@
 import {AP, appleConnected, appleOn} from '../apple.js';
+import {appleNeverUsed} from './connectMusic.js';
 import {colOf, ensureLiked, likedLibraryOn, viewOn} from '../appleBrowse.js';
 import {SC_LIB_SECTIONS, libRoute, likedState, libState, sectionLabel} from '../logic/appleLibrary.js';
 import {LIBRARY_LINES as L, SC_LIBRARY_LINES, SPOTIFY_LIKES_LINES as SP} from '../logic/appleText.js';
@@ -27,9 +28,10 @@ export function localLikedIds() {
  return [...new Set([...store.likes, ...appleLikedIds(), ...scLikedIds(), ...providerLikedIds()])].filter(id => song(id)).reverse();
 }
 
-/* Apple Music is a source on Library and Liked songs only while an account is connected or signing in is the one thing
-   left to do. A host that never sent a status, or whose Apple player is not set up, leaves both pages purely local. */
-const appleLibraryAvailable = () => appleOn() && (appleConnected() || (!!AP.status && AP.status.state === 'signedOut'));
+/* Apple Music is a source on Library and Liked songs while an account is connected, or when somebody who used it is signed
+   out and signing in is the one thing left to do. Whoever never used it, has no Apple player set up or has no status from
+   the host gets both pages without it. */
+const appleLibraryAvailable = () => appleOn() && (appleConnected() || (!!AP.status && AP.status.state === 'signedOut' && !appleNeverUsed()));
 
 /* The sources a page offers, in order: this PC always, then Apple Music and SoundCloud where each has an account to show. `open` is
    the source the page is on. */
