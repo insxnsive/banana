@@ -52,6 +52,10 @@ pub struct AddonTrack {
     /// another service; one that is not twelve letters and digits is ignored. Needs `isrc` in [`crate::FEATURES`].
     #[serde(default)]
     pub isrc: Option<String>,
+    /// The service verified the account that uploaded it. Only Listen together reads it, because anyone can take an
+    /// artist's name. Needs `uploaderVerified` in [`crate::FEATURES`].
+    #[serde(default)]
+    pub uploader_verified: bool,
 }
 
 impl AddonTrack {

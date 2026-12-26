@@ -170,6 +170,13 @@ fn soundcloud_looking(message: &Value) -> Vec<Value> {
         }
         Some("resolve") => vec![json!({"type": "results", "id": message["id"], "tracks": [
             {"id": "sc-1", "title": "A song", "artist": "Some One", "permalink": SC_SONG, "durationMs": 200000}]})],
+        Some("search") => vec![json!({"type": "results", "id": message["id"], "tracks": [
+            {"id": "sc-2", "title": "Some One - A song", "artist": "A Fan",
+             "permalink": "https://soundcloud.com/a-fan/some-one-a-song", "durationMs": 200000},
+            {"id": "sc-3", "title": "A song", "artist": "Some One",
+             "permalink": "https://soundcloud.com/some-one-copy/a-song", "durationMs": 200000, "uploaderVerified": false},
+            {"id": "sc-1", "title": "A song", "artist": "Some One", "permalink": SC_SONG, "durationMs": 200000,
+             "isrc": "USRC11700001", "uploaderVerified": true}]})],
         _ => Vec::new(),
     }
 }
@@ -200,6 +207,28 @@ fn a_soundcloud_song_is_looked_up_with_nobody_signed_in_and_plays_in_bananas_own
     assert_eq!(
         track.identity,
         TrackIdentity::SoundCloud(banana_core::soundcloud::Permalink::parse(SC_SONG).unwrap())
+    );
+    // A find brings each upload with its code, and says whose account is verified.
+    harness
+        .addons
+        .find(2, "soundcloud", "Some One A song".into(), harness.now);
+    let Looked::Candidates(songs) = answer_to(&mut harness, 2) else {
+        panic!("the uploads");
+    };
+    assert_eq!(
+        songs
+            .iter()
+            .map(|song| (
+                song.track.artist.as_str(),
+                song.isrc.as_deref(),
+                song.verified
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("A Fan", None, false),
+            ("Some One", None, false),
+            ("Some One", Some("USRC11700001"), true)
+        ]
     );
 }
 
@@ -444,7 +473,7 @@ fn a_find_searches_the_listeners_own_add_on_and_brings_back_each_song_with_its_i
     };
     let found: Vec<(&str, Option<&str>)> = songs
         .iter()
-        .map(|(track, isrc)| (track.title.as_str(), isrc.as_deref()))
+        .map(|song| (song.track.title.as_str(), song.isrc.as_deref()))
         .collect();
     assert_eq!(
         found,

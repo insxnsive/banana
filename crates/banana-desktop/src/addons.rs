@@ -3428,24 +3428,10 @@ impl Addons {
                     .push((lookup, found.map_or(Looked::NotHere, Looked::Found)));
             }
             (Request::Find(lookup), Reply::Tracks(tracks)) => {
-                // Each song with its ISRC, by the add-on's id; the songs themselves pass the same checks as search results.
-                let codes: BTreeMap<&str, &str> = tracks
-                    .iter()
-                    .filter_map(|track| Some((track.id.as_str(), track.checked_isrc()?)))
-                    .collect();
-                let listed = listed::from_addon(&source, tracks, plays);
-                let songs: Vec<_> = listed::for_page(&listed)
-                    .tracks
+                // The songs pass the same checks as search results.
+                let songs = listed::from_addon(&source, tracks, plays)
                     .into_iter()
-                    .map(|track| {
-                        let code = match &track.identity {
-                            TrackIdentity::Addon(found) => {
-                                codes.get(found.id()).map(|code| (*code).to_owned())
-                            }
-                            _ => None,
-                        };
-                        (track, code)
-                    })
+                    .map(listed::Listed::into_found)
                     .collect();
                 self.looked.push((lookup, Looked::Candidates(songs)));
             }
@@ -3780,9 +3766,19 @@ pub enum Looked {
     Limited,
     /// Busy, offline, slow or out of time: worth another try.
     Failed,
-    /// What a search on another service found, each song with its ISRC when the service gave one. They have passed the
-    /// same checks as search results; Listen picks the recording among them, and only that one may play.
-    Candidates(Vec<(TrackMeta, Option<String>)>),
+    /// What a search on another service found. The songs have passed the same checks as search results; Listen picks the
+    /// recording among them, and only that one may play.
+    Candidates(Vec<FoundSong>),
+}
+
+/// A song that a search for Listen together found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundSong {
+    pub track: TrackMeta,
+    /// When the service gave one.
+    pub isrc: Option<String>,
+    /// The service says that it verified the account that uploaded the song.
+    pub verified: bool,
 }
 
 /// What an add-on sent back for a request.
