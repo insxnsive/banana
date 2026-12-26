@@ -170,6 +170,11 @@ fn soundcloud_looking(message: &Value) -> Vec<Value> {
         }
         Some("resolve") => vec![json!({"type": "results", "id": message["id"], "tracks": [
             {"id": "sc-1", "title": "A song", "artist": "Some One", "permalink": SC_SONG, "durationMs": 200000}]})],
+        Some("search") => vec![json!({"type": "results", "id": message["id"], "tracks": [
+            {"id": "sc-2", "title": "Some One - A song", "artist": "A Fan",
+             "permalink": "https://soundcloud.com/a-fan/some-one-a-song", "durationMs": 200000},
+            {"id": "sc-1", "title": "A song", "artist": "Some One", "permalink": SC_SONG, "durationMs": 200000,
+             "isrc": "USRC11700001"}]})],
         _ => Vec::new(),
     }
 }
@@ -200,6 +205,20 @@ fn a_soundcloud_song_is_looked_up_with_nobody_signed_in_and_plays_in_bananas_own
     assert_eq!(
         track.identity,
         TrackIdentity::SoundCloud(banana_core::soundcloud::Permalink::parse(SC_SONG).unwrap())
+    );
+    // A find brings each upload with its code.
+    harness
+        .addons
+        .find(2, "soundcloud", "Some One A song".into(), harness.now);
+    let Looked::Candidates(songs) = answer_to(&mut harness, 2) else {
+        panic!("the uploads");
+    };
+    assert_eq!(
+        songs
+            .iter()
+            .map(|(track, isrc)| (track.artist.as_str(), isrc.as_deref()))
+            .collect::<Vec<_>>(),
+        [("A Fan", None), ("Some One", Some("USRC11700001"))]
     );
 }
 

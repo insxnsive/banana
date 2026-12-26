@@ -3428,24 +3428,10 @@ impl Addons {
                     .push((lookup, found.map_or(Looked::NotHere, Looked::Found)));
             }
             (Request::Find(lookup), Reply::Tracks(tracks)) => {
-                // Each song with its ISRC, by the add-on's id; the songs themselves pass the same checks as search results.
-                let codes: BTreeMap<&str, &str> = tracks
-                    .iter()
-                    .filter_map(|track| Some((track.id.as_str(), track.checked_isrc()?)))
-                    .collect();
-                let listed = listed::from_addon(&source, tracks, plays);
-                let songs: Vec<_> = listed::for_page(&listed)
-                    .tracks
+                // Each song with its ISRC. The songs pass the same checks as search results.
+                let songs = listed::from_addon(&source, tracks, plays)
                     .into_iter()
-                    .map(|track| {
-                        let code = match &track.identity {
-                            TrackIdentity::Addon(found) => {
-                                codes.get(found.id()).map(|code| (*code).to_owned())
-                            }
-                            _ => None,
-                        };
-                        (track, code)
-                    })
+                    .map(listed::Listed::with_isrc)
                     .collect();
                 self.looked.push((lookup, Looked::Candidates(songs)));
             }

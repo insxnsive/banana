@@ -11,6 +11,15 @@ pub(super) struct Listed {
     credits: Vec<ProviderCredit>,
     date: Option<ProviderDate>,
     pub(super) picture: Option<String>,
+    /// The code of its recording, for Listen together only.
+    isrc: Option<String>,
+}
+
+impl Listed {
+    /// The track and the code of its recording.
+    pub(super) fn with_isrc(self) -> (TrackMeta, Option<String>) {
+        (self.track, self.isrc)
+    }
 }
 
 /// The tracks of an answer that can be shown, in order.
@@ -23,6 +32,7 @@ pub(super) fn from_addon(source: &str, tracks: &[AddonTrack], plays: bool) -> Ve
                 credits: to_credits(source, &track.artists),
                 date: to_date(track),
                 picture: track.artwork_url.clone(),
+                isrc: track.checked_isrc().map(str::to_owned),
             })
         })
         .collect()

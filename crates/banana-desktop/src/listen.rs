@@ -24,7 +24,9 @@ use banana_host::{AppleListenFound, Router};
 use banana_ipc::{Inbound, Outbound};
 use banana_listen::clock::{Action, Follower, HostState, Learned, LocalState, Offset, Tuning};
 use banana_listen::code::Code;
-use banana_listen::matching::{Candidate, Found, best_match, names_its_artist, pick_recording};
+use banana_listen::matching::{
+    Candidate, Found, best_match, names_its_artist, pick_recording, upload_isrc,
+};
 use banana_listen::net::{self, End, Event};
 use banana_listen::relay;
 use banana_listen::wire::{
@@ -2615,7 +2617,15 @@ impl Listen {
                                     artist: track.artist.as_str(),
                                     album: track.album.as_ref().map(|album| album.as_str()),
                                     duration_ms: track.duration_ms,
-                                    isrc: isrc.as_deref(),
+                                    isrc: match track.identity {
+                                        TrackIdentity::SoundCloud(_) => upload_isrc(
+                                            wanted,
+                                            track.title.as_str(),
+                                            track.artist.as_str(),
+                                            isrc.as_deref(),
+                                        ),
+                                        _ => isrc.as_deref(),
+                                    },
                                 },
                             )
                         }),
