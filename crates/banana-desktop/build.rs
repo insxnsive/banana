@@ -234,6 +234,7 @@ const ICONS: [&str; 12] = [
 #[cfg(windows)]
 fn windows_icons() {
     println!("cargo:rerun-if-changed=banana.rc");
+    println!("cargo:rerun-if-changed=banana.manifest");
     for icon in ICONS {
         println!("cargo:rerun-if-changed={icon}");
         assert!(
