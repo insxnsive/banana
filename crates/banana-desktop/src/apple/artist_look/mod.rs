@@ -708,6 +708,7 @@ impl ArtistLooks {
         art: Arc<MemoryArt>,
         out: impl Fn(Outbound) -> bool + Send + Sync + 'static,
     ) -> Option<Self> {
+        art.get_apple_with(super::cover_again::connect);
         let (tx, rx) = mpsc::channel::<Asked>();
         let round = Arc::<AtomicU64>::default();
         let shared = Arc::clone(&round);

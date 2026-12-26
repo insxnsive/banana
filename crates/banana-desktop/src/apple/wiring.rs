@@ -222,6 +222,7 @@ fn starter_with(
         return None;
     }
     let decided = plan(route_ready, host_enabled, helper())?;
+    art.get_apple_with(super::cover_again::connect);
     Some(Box::new(
         move |core: Sender<CoreMsg>, left: AppleLeft| -> Box<dyn AppleSide> {
             match decided {

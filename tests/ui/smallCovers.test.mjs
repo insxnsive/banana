@@ -6,7 +6,7 @@ const env = installEnv();
 globalThis.requestAnimationFrame = f => { f(); return 1; };
 const {loadLibrary, store} = await import('../../ui/js/state.js');
 const {measureShelves, watchScale} = await import('../../ui/js/views/index.js');
-const {artArrived, artBroken, artHtml, avatarSrc, coverTint, fileCover, loadWholeCover, tintCache} = await import('../../ui/js/ui/art.js');
+const {BROKEN_MS, markArtBroken, artArrived, artBroken, artHtml, avatarSrc, coverTint, fileCover, loadWholeCover, tintCache} = await import('../../ui/js/ui/art.js');
 const {onArtError} = await import('../../ui/js/ui/artRegistry.js');
 const {bigCoverArt, coverArt} = await import('../../ui/js/player/cover.js');
 const {upRowHtml} = await import('../../ui/js/player/nowplaying.js');
@@ -22,6 +22,22 @@ const offered = html => [...html.matchAll(/<img [^>]*>/g)].map(([img]) => /srcse
 const screen = (scale, zoom = 100) => { globalThis.devicePixelRatio = scale; store.settings.zoom = zoom; };
 // `width` is what the cards share, without the page's own margins.
 const page = width => { env.el('#view').clientWidth = width + 80; measureCols(); };
+
+test('a cover that failed is tried again by the first drawing after a minute', t => {
+ t.mock.timers.enable({apis: ['Date'], now: 1000});
+ const path = '/art/' + 'cd'.repeat(16) + '.jpg', draws = () => artHtml({art: path}).includes(path);
+ assert.ok(draws());
+ assert.equal(markArtBroken(path), true);
+ assert.equal(markArtBroken(path), false);
+ t.mock.timers.tick(BROKEN_MS - 1);
+ assert.ok(!draws() && artBroken(path));
+ t.mock.timers.tick(1);
+ assert.ok(draws());
+ assert.equal(markArtBroken(path), true, 'the next failure counts for another minute');
+ assert.ok(!draws());
+ artArrived(path);
+ assert.ok(draws());
+});
 
 test('a cover from your files loads its small copy where that is as sharp as the whole picture', () => {
  screen(1);

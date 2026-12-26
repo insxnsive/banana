@@ -100,7 +100,7 @@ fn is_aliased(text: &str, name: &str) -> bool {
 /// token importer names it as `apple::token`, and the core thread names it twice: once as `apple::wiring::starter(`, the
 /// builder of the Apple side, and once as `apple::artist_look::ArtistLooks::start(`, the artist look service, which needs
 /// no helper and no account. Only `main.rs` and its test call `core_thread::apple_side`, once each, and no file aliases either
-/// name with `as`.
+/// name with `as`. Both starts also hand the cover store the one function that gets a cover of Apple's again.
 fn desktop_reaches_its_apple_module_only_through_the_allowlist(desktop: &Path) {
     let mut files = Vec::new();
     walk(desktop, &mut files);

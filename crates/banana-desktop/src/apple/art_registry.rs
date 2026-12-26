@@ -528,7 +528,9 @@ impl ArtRegistry {
         if asset.state == ArtState::Rejected {
             return binding;
         }
-        if let Held::Path(path) = self.held(source) {
+        if let Held::Path(path) = self.held(source)
+            && !self.waits(asset, &path, now)
+        {
             binding.state = ArtState::Ready;
             binding.path = Some(path);
         } else if asset.state == ArtState::Ready {
@@ -537,6 +539,13 @@ impl ArtRegistry {
             binding.retry_after = Some(asset.not_before.unwrap_or(now).saturating_sub(now));
         }
         binding
+    }
+
+    /// Whether the image at `path` rests, could not be downloaded again just now and has to wait for its next try.
+    fn waits(&self, asset: &Asset, path: &str, now: Duration) -> bool {
+        asset.state == ArtState::TransientFailure
+            && asset.not_before.is_some_and(|at| at > now)
+            && !self.store.has_bytes(path)
     }
 
     /// The checked address behind a path, also after its bytes were pushed out of memory.
@@ -660,7 +669,8 @@ impl ArtRegistry {
     }
 
     /// The page could not show `path`. `false` when the report names something no longer current. Bytes that are gone are
-    /// downloaded again, at most once per [`ART_COOLDOWN`]; bytes that are held but can't be shown twice are given up.
+    /// downloaded again, at most once per [`ART_COOLDOWN`], also those of a cover that rests; bytes that are held but can't be
+    /// shown twice are given up.
     pub(crate) fn report_miss(
         &mut self,
         token: ArtToken,
@@ -685,7 +695,7 @@ impl ArtRegistry {
             return false;
         }
         self.counters.missed += 1;
-        if self.store.holds(path) {
+        if self.store.has_bytes(path) {
             asset.broken += 1;
             if asset.broken > 1 {
                 asset.state = ArtState::Rejected;
@@ -899,6 +909,8 @@ impl ArtRegistry {
 
     fn want_source(&mut self, source: &str, now: Duration) {
         let held = self.held(source);
+        let waits = matches!(&held, Held::Path(path)
+            if self.assets.get(source).is_some_and(|asset| self.waits(asset, path, now)));
         let Some(asset) = self.assets.get_mut(source) else {
             return;
         };
@@ -906,7 +918,10 @@ impl ArtRegistry {
             return;
         }
         if let Held::Path(path) = held {
-            return self.ready(source, path);
+            if !waits {
+                self.ready(source, path);
+            }
+            return;
         }
         match asset.state {
             ArtState::Requested | ArtState::Deferred => {

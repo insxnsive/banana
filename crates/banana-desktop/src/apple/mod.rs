@@ -6,6 +6,7 @@ pub(crate) mod art_registry;
 pub(crate) mod artist_look;
 /// Catalog reads through the helper.
 pub mod catalog;
+mod cover_again;
 pub(crate) mod engine;
 pub(crate) mod locate;
 /// The developer token store. Public for the `banana-musickit-token` importer binary.

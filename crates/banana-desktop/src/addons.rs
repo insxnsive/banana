@@ -280,6 +280,8 @@ pub struct Addons {
     installer: Option<Installer>,
     /// Without them results keep their placeholders.
     covers: Option<Covers>,
+    /// The add-ons that may still have pictures downloaded again: the service of each and whether it was signed in.
+    picturing: BTreeMap<String, (String, bool)>,
     /// Official add-ons waiting to be installed. The first one is being fetched.
     installing: VecDeque<String>,
     /// Why the last install of an add-on failed, until it is tried or switched again.
@@ -1026,6 +1028,7 @@ impl Addons {
             banana: env!("CARGO_PKG_VERSION").to_owned(),
             installer: None,
             covers: None,
+            picturing: BTreeMap::new(),
             installing: VecDeque::new(),
             install_problems: BTreeMap::new(),
             up_to_date: BTreeSet::new(),
@@ -1868,6 +1871,7 @@ impl Addons {
     /// Fails requests and handshakes that ran out of time, and notices processes that ended.
     pub fn tick(&mut self, now: Instant) -> Vec<Outbound> {
         self.tick_play(now);
+        self.settle_pictures();
         if self.auto_checks && self.next_check.is_some_and(|at| now >= at) {
             self.check_updates(false, now);
         }
@@ -2440,6 +2444,43 @@ impl Addons {
             });
         if let Some(hash) = hashed.filter(|hash| hash == signed) {
             self.enabled.turn_on(id, hash);
+        }
+    }
+
+    /// Lets go of the pictures of every add-on that was turned off, removed or signed out since the last call, however that
+    /// came about. One that only starts again keeps them.
+    fn settle_pictures(&mut self) {
+        let Some(covers) = &self.covers else { return };
+        let enabled = &self.enabled;
+        self.picturing.retain(|id, (source, _)| {
+            let on = enabled.pinned(id).is_some();
+            if !on {
+                covers.let_go(source, true);
+            }
+            on
+        });
+        for (id, slot) in &self.slots {
+            let Some(running) = slot
+                .running
+                .as_ref()
+                .filter(|_| enabled.pinned(id).is_some())
+            else {
+                continue;
+            };
+            let state = running.account.as_ref().map(|account| account.view.state);
+            let known = self.picturing.entry(id.clone());
+            let (source, signed_in) = known.or_insert_with(|| {
+                covers.welcome(&running.source);
+                (running.source.clone(), false)
+            });
+            match state {
+                Some(AccountState::SignedIn) => *signed_in = true,
+                Some(AccountState::SignedOut) if *signed_in => {
+                    *signed_in = false;
+                    covers.let_go(source, false);
+                }
+                _ => {}
+            }
         }
     }
 

@@ -35,25 +35,28 @@ export function songCover(id) { const s = song(id); if (!s) return {cover: fallb
 /* The bound stays well above the covers one full 200-row list page can show beside the sidebar rows (400), so failed
    covers cannot push each other's marks out and redraw the page without end. Memory only and bounded. */
 export const MAX_BROKEN_ART = 1024;
-const brokenArt = new Set();
+/* A cover that failed may come later: the host downloads one that nobody looked at for a while again, and that fails while the
+   network is away. So a mark counts for a minute, and the next drawing after it tries the path again. */
+export const BROKEN_MS = 60000;
+const brokenArt = new Map();
 export function markArtBroken(url) {
  const art = artPath(url);
- if (!art || brokenArt.has(art)) return false;
- brokenArt.add(art);
- while (brokenArt.size > MAX_BROKEN_ART) brokenArt.delete(brokenArt.values().next().value);
+ if (!art || artBroken(art)) return false;
+ brokenArt.delete(art); brokenArt.set(art, Date.now());
+ while (brokenArt.size > MAX_BROKEN_ART) brokenArt.delete(brokenArt.keys().next().value);
  return true;
 }
 export const artArrived = url => { brokenArt.delete(url); };
-export const artBroken = url => brokenArt.has(url);
+export const artBroken = url => Date.now() - brokenArt.get(url) < BROKEN_MS;
 /* A cover path with whether it can be drawn, for redraw keys: a path that failed to load and is held again later keeps its
    text, so a key built on the path alone would keep the placeholder drawn while it was broken. */
-export const artKey = url => url ? url + (brokenArt.has(url) ? '!' : '') : '';
+export const artKey = url => url ? url + (artBroken(url) ? '!' : '') : '';
 
 /* What an Apple song draws: the picture of its playing entry, else the one the host holds for its place in the queue, else the
    newest thumbnail a page brought. One that failed to load gives way to the next that can be drawn. */
 export function settleArt(s) {
  const all = [s.queueArt, s.boundArt, s.thumb].filter(Boolean);
- s.art = all.find(url => !brokenArt.has(url)) || all[0];
+ s.art = all.find(url => !artBroken(url)) || all[0];
 }
 
 /* The name the host gave a cover (ui/artRegistry.js). It is on the drawn cover with or without a picture, so the page can ask
@@ -74,11 +77,11 @@ export function artHtml(src, cls = '', opts = {}) {
  // Only same-origin artwork paths of the host's own form become an image; anything else, and a path that failed to load,
  // draws the cover.
  const own = artPath(src && src.art), named = src && src.token ? artPath(tokenArt.get(src.token)) : undefined;
- const art = own && !brokenArt.has(own) ? own : named || own;
- const ok = art && !brokenArt.has(art);
+ const art = own && !artBroken(own) ? own : named || own;
+ const ok = art && !artBroken(art);
  // A playlist without a picture of its own shows four of its songs' covers, once four have come (`src.quad`), and one of
  // them alone when another fails to load.
- const quad = !ok && Array.isArray(src?.quad) ? src.quad.map(artPath).filter(path => path && !brokenArt.has(path)) : [];
+ const quad = !ok && Array.isArray(src?.quad) ? src.quad.map(artPath).filter(path => path && !artBroken(path)) : [];
  if (quad.length >= 4) return '<span class="art quad ' + cls + '">' + quad.slice(0, 4).map((path, i) => '<img alt="" src="' + esc(path) + '"' + (i === 0 && opts.tint !== false ? ' data-tint-src' : '') + '>').join('') + '</span>';
  // `opts.tint === false`: the page takes no colour from this picture, so it does not follow its loading (views/index.js).
  // `opts.lazy`: a row of a list that can be long. Its picture is loaded only once the row is near the window.
@@ -107,7 +110,7 @@ export const playlistArt = p => artHtml({cover: p.cover, art: p.art, token: p.ar
    technology, and drawn already shown when the page has loaded it before, so a redraw does not fade it again. */
 export function hiImgHtml(hi, shown) {
  const path = artPath(hi);
- return path && !brokenArt.has(path) ? '<img class="hi' + (shown ? ' in' : '') + '" alt="" aria-hidden="true" src="' + esc(path) + '">' : '';
+ return path && !artBroken(path) ? '<img class="hi' + (shown ? ' in' : '') + '" alt="" aria-hidden="true" src="' + esc(path) + '">' : '';
 }
 /* A cover that comes after its search result is on screen fades in: what was drawn before lies on top and fades away. */
 const FADE_MS = 400;

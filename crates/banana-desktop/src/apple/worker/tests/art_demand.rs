@@ -465,6 +465,53 @@ fn a_cover_reported_missing_is_fetched_once_and_one_that_never_shows_is_given_up
 }
 
 #[test]
+fn a_rested_cover_that_fails_while_the_network_is_away_is_tried_again_later() {
+    let mut rig = art_rig(&[]);
+    let cover = known_songs(&mut rig, &["101".to_owned()]).remove(0);
+    let shown = std::slice::from_ref(&cover);
+    demand(&mut rig, 1, shown, ArtPriority::Visible);
+    art_idle(&mut rig);
+    let start = rig.worker.now();
+    let path = rig.worker.art_registry.binding(cover.token, start).path;
+    let path = path.expect("ready");
+    // It rests once nobody needs it, and then it is on screen again.
+    let store = Arc::clone(&rig.worker.art.store);
+    store.get_apple_with(crate::art_again::from_the_web);
+    rig.worker.art_registry.release_demand();
+    store.rest(std::time::Instant::now() + crate::art::ART_REST_AFTER * 2);
+    assert!(store.holds(&path) && !store.has_bytes(&path));
+    let mut on_screen = |sequence, now| {
+        let batch = ArtDemand {
+            sequence,
+            add: vec![(cover.token, cover.revision, ArtPriority::Visible)],
+            remove: Vec::new(),
+        };
+        let registry = &mut rig.worker.art_registry;
+        assert!(registry.apply_demand(batch, now).accepted);
+    };
+    on_screen(2, start);
+    let registry = &mut rig.worker.art_registry;
+    let mut now = start;
+    // The page can't load it, again and again. Each time it waits a while and is offered again, never given up.
+    for _ in 0..4 {
+        assert_eq!(registry.binding(cover.token, now).state, ArtState::Ready);
+        assert!(registry.report_miss(cover.token, 1, &path, now));
+        assert_eq!(registry.binding(cover.token, now).state, ArtState::Ready);
+        assert!(registry.report_miss(cover.token, 1, &path, now));
+        let waiting = registry.binding(cover.token, now);
+        assert_eq!(waiting.state, ArtState::TransientFailure);
+        assert_eq!(
+            (waiting.path, waiting.retry_after),
+            (None, Some(ART_COOLDOWN))
+        );
+        now += ART_COOLDOWN;
+        registry.rearm(now);
+    }
+    let back = registry.binding(cover.token, now);
+    assert_eq!((back.state, back.path), (ArtState::Ready, Some(path)));
+}
+
+#[test]
 fn demand_is_ordered_bounded_and_cannot_claim_the_playing_song() {
     let mut rig = art_rig(&[]);
     rig.fetcher.delay.store(200, Ordering::SeqCst);

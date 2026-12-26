@@ -1,4 +1,5 @@
 use crate::art::*;
+use crate::art_again::{Download, from_the_web};
 use crate::config::serve_ui_asset;
 use banana_library::small_cover_path;
 use std::{
@@ -442,6 +443,7 @@ fn a_missing_small_copy_is_made_once_and_nothing_waits_for_it() {
             (cover == b"wide cover").then(|| b"small\xFF\xD9".to_vec())
         },
         Duration::from_millis(1),
+        from_the_web,
     )
     .unwrap();
     let ask = |hex: &str| {
@@ -480,7 +482,13 @@ fn reader_over(covers: &[PathBuf], shrink: Shrink) -> ArtReader {
         let path = path.clone();
         (key, ArtFile { path, kind })
     }));
-    ArtReader::spawn_with(Arc::new(map), shrink, Duration::from_millis(1)).unwrap()
+    ArtReader::spawn_with(
+        Arc::new(map),
+        shrink,
+        Duration::from_millis(1),
+        from_the_web,
+    )
+    .unwrap()
 }
 
 fn ask_small(reader: &ArtReader, cover: &Path) -> Option<Vec<u8>> {
@@ -674,6 +682,259 @@ fn thumbnails_are_served_capped_apart_and_never_push_out_the_main_list() {
         ))
         .expect("the newest thumbnail");
     assert!(serve_art(&sources, "GET", &url(hex_of(&last), "jpg")).is_some());
+}
+
+/// A cover nobody uses for ten minutes gives its bytes back and keeps its path. What is on screen, plays or can't be
+/// downloaded again stays.
+#[test]
+fn covers_nobody_uses_rest_and_the_ones_in_use_do_not() {
+    let memory = MemoryArt::default();
+    let start = Instant::now();
+    let bytes = || vec![7u8; 1000];
+    let cover = |name: &str| format!("https://i1.sndcdn.com/{name}.jpg");
+    let main: Vec<String> = (0..10)
+        .map(|n| memory.insert(&cover(&format!("main{n}")), ArtKind::Jpeg, bytes()))
+        .collect();
+    let idle = memory.insert_cover(&cover("idle"), ArtKind::Jpeg, bytes());
+    let shown = memory.insert_cover(&cover("shown"), ArtKind::Jpeg, bytes());
+    memory.lease(&cover("shown"));
+    let friend = memory.insert_cover("banana:/pictures/a", ArtKind::Jpeg, bytes());
+    let large = memory
+        .insert_hires(memory.epoch(), &cover("large"), ArtKind::Jpeg, bytes())
+        .unwrap();
+    let rests = |path: &str| {
+        let (key, kind) = parse_path(path).unwrap();
+        memory.rested(&key, kind)
+    };
+
+    let wait = memory.rest(start + ART_REST_AFTER / 2).unwrap();
+    assert!(wait <= ART_REST_AFTER, "{wait:?}");
+    assert_eq!(memory.held_bytes(), 14_000, "nothing is due yet");
+
+    memory.rest(start + ART_REST_AFTER + Duration::from_secs(5));
+    // The two oldest of the main list, the idle cover and the large one.
+    assert_eq!(memory.held_bytes(), 10_000);
+    assert_eq!(memory.len(), 14, "every place stays");
+    assert_eq!(
+        rests(&idle),
+        Some(Rested {
+            address: cover("idle"),
+            apple: false,
+            large: false
+        })
+    );
+    assert!(rests(&large).unwrap().large);
+    assert!(rests(&main[1]).is_some() && rests(&main[2]).is_none());
+    assert!(rests(&shown).is_none() && rests(&friend).is_none());
+    assert!(memory.holds(&idle), "its path still works");
+    assert_eq!(memory.find_source(&cover("idle")), Some(idle.clone()));
+    assert_eq!(memory.held_within(&cover("idle"), 999), Held::TooBig);
+
+    // A new download of the same cover fills its old place.
+    assert_eq!(
+        memory.insert_cover(&cover("idle"), ArtKind::Jpeg, bytes()),
+        idle
+    );
+    assert!(rests(&idle).is_none());
+
+    // The song that plays takes a rested cover over as it is.
+    let adopted = memory.insert_cover(&cover("next"), ArtKind::Jpeg, bytes());
+    memory.rest(start + ART_REST_AFTER * 3);
+    assert!(rests(&adopted).is_some());
+    assert!(rests(&memory.adopt(&cover("next")).unwrap()).is_some());
+}
+
+#[test]
+fn a_cover_that_is_needed_again_stays_and_one_shown_as_playing_too() {
+    let memory = MemoryArt::default();
+    let start = Instant::now();
+    let source = |n: usize| format!("https://i1.sndcdn.com/{n}.jpg");
+    let paths: Vec<String> = (0..20)
+        .map(|n| memory.insert(&source(n), ArtKind::Jpeg, vec![1]))
+        .collect();
+    // Two old songs play again, so they are the newest now.
+    assert_eq!(memory.adopt(&source(0)), Some(paths[0].clone()));
+    let again = memory.insert(&source(1), ArtKind::Jpeg, vec![1]);
+    assert_eq!(again, paths[1]);
+    let listed = memory.insert_cover(&source(99), ArtKind::Jpeg, vec![1]);
+    memory.rest(start + ART_REST_AFTER * 2);
+    assert!(memory.has_bytes(&paths[0]) && memory.has_bytes(&paths[1]));
+    assert!(!memory.has_bytes(&paths[2]) && !memory.has_bytes(&listed));
+    assert!(memory.holds(&listed));
+}
+
+#[test]
+fn the_covers_of_an_add_on_that_went_are_never_downloaded_again() {
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    fn counting() -> Download {
+        Box::new(|_| {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            Some((ArtKind::Jpeg, b"again".to_vec()))
+        })
+    }
+    let memory = Arc::new(MemoryArt::default());
+    let add = |addon: &str, name: &str| {
+        let source = format!("https://i1.sndcdn.com/{name}.jpg");
+        memory.insert_from(addon, &source, ArtKind::Jpeg, b"first".to_vec())
+    };
+    let (resting, other) = (add("spotify", "resting"), add("soundcloud", "other"));
+    memory.rest(Instant::now() + ART_REST_AFTER * 2);
+    let held = add("spotify", "held");
+    let playing = memory.adopt("https://i1.sndcdn.com/held.jpg").unwrap();
+    memory.let_go("spotify", true);
+    assert!(!memory.holds(&resting) && memory.holds(&other));
+    let late = add("spotify", "late");
+    // What is in memory stays there, as nothing could bring it back.
+    memory.rest(Instant::now() + ART_REST_AFTER * 4);
+    assert!(
+        [&held, &playing, &late]
+            .iter()
+            .all(|path| memory.has_bytes(path))
+    );
+    // On again, its new covers rest and come back like any other.
+    memory.welcome("spotify");
+    let new = add("spotify", "new");
+    memory.rest(Instant::now() + ART_REST_AFTER * 6);
+    assert!(memory.holds(&new) && !memory.has_bytes(&new));
+
+    let sources = ArtSources::new(Arc::new(ArtMap::default()), Arc::clone(&memory));
+    let reader =
+        ArtReader::spawn_with(Arc::new(sources), |_| None, Duration::ZERO, counting).unwrap();
+    let ask = |path: &str| {
+        let (tx, rx) = mpsc::channel();
+        reader.submit("GET", &url(hex_of(path), "jpg"), move |served| {
+            let _ = tx.send(served.map(|art| art.bytes));
+        });
+        rx.recv_timeout(Duration::from_secs(10)).unwrap()
+    };
+    assert_eq!(ask(&resting), None);
+    assert_eq!(ask(&held), Some(b"first".to_vec()));
+    assert_eq!(ASKED.load(Ordering::SeqCst), 0);
+    assert_eq!(ask(&other), Some(b"again".to_vec()));
+    assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn covers_that_arrive_at_the_same_time_all_keep_their_add_on() {
+    let memory = MemoryArt::default();
+    thread::scope(|scope| {
+        for thread in 0..4 {
+            let memory = &memory;
+            scope.spawn(move || {
+                for n in 0..100 {
+                    let source = format!("https://i.scdn.co/image/{thread}-{n}");
+                    memory.insert_from("spotify", &source, ArtKind::Jpeg, vec![1]);
+                }
+            });
+        }
+    });
+    assert_eq!(memory.len(), 400);
+    memory.rest(Instant::now() + ART_REST_AFTER * 2);
+    memory.let_go("spotify", true);
+    assert_eq!(memory.len(), 0);
+}
+
+#[test]
+fn nothing_rests_at_once_when_the_pc_wakes_up() {
+    let memory = Arc::new(MemoryArt::default());
+    let sources = ArtSources::new(Arc::new(ArtMap::default()), Arc::clone(&memory));
+    let path = memory.insert_cover("https://i1.sndcdn.com/a.jpg", ArtKind::Jpeg, vec![1]);
+    let now = Instant::now() + ART_REST_AFTER;
+    assert_eq!(look(&sources, None, now), None);
+    let soon = Some(now + Duration::from_secs(5));
+    assert_eq!(look(&sources, soon, now), soon);
+    // Eight hours late: the PC slept.
+    let woke = now + Duration::from_secs(8 * 3600);
+    let due = look(&sources, Some(now), woke);
+    assert_eq!(due, Some(woke + ART_REST_AFTER));
+    assert!(memory.has_bytes(&path));
+    // Nobody asked for it in the ten minutes after that.
+    assert_eq!(look(&sources, due, woke + ART_REST_AFTER), None);
+    assert!(!memory.has_bytes(&path) && memory.holds(&path));
+}
+
+#[test]
+fn a_sign_out_forgets_the_rested_covers_of_the_account() {
+    let memory = MemoryArt::default();
+    let source = "https://is1-ssl.mzstatic.com/a.jpg";
+    let path = memory.insert_thumb(source, ArtKind::Jpeg, vec![1]);
+    let (key, kind) = parse_path(&path).unwrap();
+    memory.rest(Instant::now() + ART_REST_AFTER * 2);
+    assert_eq!(
+        memory.rested(&key, kind),
+        None,
+        "nothing could get it again"
+    );
+    memory.get_apple_with(from_the_web);
+    memory.rest(Instant::now() + ART_REST_AFTER * 4);
+    assert!(memory.rested(&key, kind).unwrap().apple);
+    memory.clear_thumbs();
+    assert!(memory.rested(&key, kind).is_none());
+    // A download that was running comes too late.
+    memory.wake(&key, kind, &[1]);
+    assert_eq!(memory.held_bytes(), 0);
+}
+
+#[test]
+fn a_rested_cover_comes_back_under_its_path_while_the_others_do_not_wait() {
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    fn slow() -> Download {
+        Box::new(|rested| {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(300));
+            let png = rested.address.ends_with("changed.jpg");
+            let kind = if png { ArtKind::Png } else { ArtKind::Jpeg };
+            (!rested.address.ends_with("gone.jpg")).then(|| (kind, b"again".to_vec()))
+        })
+    }
+    let memory = Arc::new(MemoryArt::default());
+    let add = |name: &str| {
+        let source = format!("https://i1.sndcdn.com/{name}.jpg");
+        memory.insert_cover(&source, ArtKind::Jpeg, b"first".to_vec())
+    };
+    let (idle, gone, changed) = (add("idle"), add("gone"), add("changed"));
+    memory.rest(Instant::now() + ART_REST_AFTER * 2);
+    let held = add("held");
+    let sources = ArtSources::new(Arc::new(ArtMap::default()), Arc::clone(&memory));
+    let reader = ArtReader::spawn_with(Arc::new(sources), |_| None, Duration::ZERO, slow).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let ask = |path: &str| {
+        let (tx, name) = (tx.clone(), path.to_owned());
+        reader.submit("GET", &url(hex_of(path), "jpg"), move |served| {
+            let _ = tx.send((name, served.map(|art| (art.bytes, art.headers[0].1))));
+        });
+    };
+    let answer = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let again = Some((b"again".to_vec(), "image/jpeg"));
+
+    ask(&idle);
+    ask(&held);
+    assert_eq!(answer(), (held, Some((b"first".to_vec(), "image/jpeg"))));
+    assert_eq!(answer(), (idle.clone(), again.clone()));
+    ask(&idle);
+    assert_eq!(answer(), (idle, again));
+    assert_eq!(ASKED.load(Ordering::SeqCst), 1, "it is held again");
+
+    ask(&gone);
+    assert_eq!(answer(), (gone, None));
+    // The path names the type, so a picture of another one is not sent under it.
+    ask(&changed);
+    assert_eq!(answer(), (changed, None));
+}
+
+#[test]
+fn a_rested_cover_is_only_asked_for_on_the_picture_servers() {
+    for address in [
+        "https://evil.test/a.jpg",
+        "https://mzstatic.com.evil.test/a",
+    ] {
+        let rested = Rested {
+            address: address.to_owned(),
+            apple: false,
+            large: false,
+        };
+        assert_eq!(from_the_web()(&rested), None);
+    }
 }
 
 #[test]

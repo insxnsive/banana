@@ -75,6 +75,8 @@ pub struct Covers {
     /// The search the user asked for last, for each source, since a search of all sources asks every add-on. Replies can
     /// come in another order, so covers belong to this one and never to the reply that came last.
     newest: Mutex<BTreeMap<(String, Page), Arc<AtomicU64>>>,
+    /// Rises for a source when its add-on goes or signs out: downloads that began before that end.
+    rounds: Mutex<BTreeMap<String, Arc<AtomicU64>>>,
 }
 
 impl std::fmt::Debug for Covers {
@@ -104,6 +106,7 @@ impl Covers {
             art,
             fetch,
             newest: Mutex::default(),
+            rounds: Mutex::default(),
         }
     }
 
@@ -111,6 +114,17 @@ impl Covers {
     pub fn expect(&self, source: &str, query_id: u32) {
         self.latest(source, Page::Search)
             .store(query_id.into(), Ordering::SeqCst);
+    }
+
+    /// The add-on of `source` was turned off, removed or signed out: none of its pictures is downloaded again.
+    pub fn let_go(&self, source: &str, off: bool) {
+        self.round(source).fetch_add(1, Ordering::SeqCst);
+        self.art.let_go(source, off);
+    }
+
+    /// An add-on of `source` runs.
+    pub fn welcome(&self, source: &str) {
+        self.art.welcome(source);
     }
 
     /// The same as [`Self::expect`] for a request for artists, albums and playlists. The tracks' covers go on.
@@ -190,12 +204,15 @@ impl Covers {
             }
         }
         let threads = missing.len().min(THREADS);
+        let round = self.round(source);
+        let began = round.load(Ordering::SeqCst);
         let missing = Arc::new(Mutex::new(missing));
         let offline = Arc::new(AtomicUsize::new(0));
         for _ in 0..threads {
             let (missing, offline) = (Arc::clone(&missing), Arc::clone(&offline));
             let (art, fetch) = (Arc::clone(&self.art), Arc::clone(&self.fetch));
             let (newest, sink) = (Arc::clone(&newest), Arc::clone(sink));
+            let round = Arc::clone(&round);
             let source = source.to_owned();
             // A thread that cannot start leaves its share to the others, or the placeholders in place.
             let _ = thread::Builder::new()
@@ -203,6 +220,7 @@ impl Covers {
                 .spawn(move || {
                     while (page == Page::Browse || newest.load(Ordering::SeqCst) == search)
                         && offline.load(Ordering::SeqCst) < MAX_OFFLINE
+                        && round.load(Ordering::SeqCst) == began
                     {
                         let next = missing
                             .lock()
@@ -219,7 +237,11 @@ impl Covers {
                             }
                             _ => continue,
                         };
-                        let art_url = art.insert_cover(&url, picture.kind.into(), picture.bytes);
+                        if round.load(Ordering::SeqCst) != began {
+                            return;
+                        }
+                        let art_url =
+                            art.insert_from(&source, &url, picture.kind.into(), picture.bytes);
                         let told = sink(AddonEvent {
                             id: String::new(),
                             run: 0,
@@ -244,6 +266,11 @@ impl Covers {
                 });
         }
         message(page, source, query_id, held)
+    }
+
+    fn round(&self, source: &str) -> Arc<AtomicU64> {
+        let mut rounds = self.rounds.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(rounds.entry(source.to_owned()).or_default())
     }
 
     fn latest(&self, source: &str, page: Page) -> Arc<AtomicU64> {
